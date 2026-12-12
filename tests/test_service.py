@@ -3,7 +3,7 @@ from sqlmodel import select
 
 from app import service
 from app.db import session_scope
-from app.models import EntryTrack
+from app.models import EntryMatch, EntryTrack
 from app.service import ServiceError
 from app.ytm import YTMError
 
@@ -34,9 +34,12 @@ def playlist_albums(fake, pid):
     return out
 
 
-def tracks_of(entry_id):
+def tracks_of(entry_id, provider="ytm"):
     with session_scope() as s:
-        return list(s.exec(select(EntryTrack).where(EntryTrack.entry_id == entry_id)).all())
+        return list(s.exec(
+            select(EntryTrack).join(EntryMatch, EntryTrack.match_id == EntryMatch.id)
+            .where(EntryMatch.entry_id == entry_id, EntryMatch.provider == provider)
+        ).all())
 
 
 def entry(lst, rank):
@@ -59,21 +62,21 @@ def build_three(fake):
 def test_create_match_build_in_rank_order(fake):
     ids, lst = build_three(fake)
     assert [e["status"] for e in lst["entries"]] == ["matched"] * 3
-    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [
+    assert playlist_albums(fake, lst["playlist_id"]) == [
         ids["ulcerate"], ids["gojira"], ids["spirit"]
     ]
     for e in lst["entries"]:
         assert e["in_playlist"]
         ts = tracks_of(e["id"])
-        assert len(ts) == 3 and all(t.set_video_id for t in ts)
+        assert len(ts) == 3 and all(t.item_id for t in ts)
 
 
 def test_build_is_idempotent(fake):
     _, lst = build_three(fake)
-    before = list(fake.playlists[lst["ytm_playlist_id"]])
+    before = list(fake.playlists[lst["playlist_id"]])
     again = service.build_playlist(lst["id"])
     assert again["albums_added"] == 0 and again["tracks_added"] == 0
-    assert fake.playlists[lst["ytm_playlist_id"]] == before
+    assert fake.playlists[lst["playlist_id"]] == before
 
 
 def test_duplicate_url_errors_with_existing_id(fake):
@@ -92,11 +95,11 @@ def test_ignore_removes_tracks(fake):
     e = entry(lst, 2)
     out = service.set_entry_status(e["id"], "ignored")
     assert out["tracks_removed"] == 3 and not out["in_playlist"]
-    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [ids["ulcerate"], ids["spirit"]]
+    assert playlist_albums(fake, lst["playlist_id"]) == [ids["ulcerate"], ids["spirit"]]
     assert tracks_of(e["id"]) == []
     # A rebuild must not bring it back.
     service.build_playlist(lst["id"])
-    assert ids["gojira"] not in playlist_albums(fake, lst["ytm_playlist_id"])
+    assert ids["gojira"] not in playlist_albums(fake, lst["playlist_id"])
 
 
 def test_unignore_goes_back_in_rank_position(fake):
@@ -105,7 +108,7 @@ def test_unignore_goes_back_in_rank_position(fake):
     service.set_entry_status(e["id"], "ignored")
     service.set_entry_status(e["id"], "matched")
     service.build_playlist(lst["id"])
-    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [
+    assert playlist_albums(fake, lst["playlist_id"]) == [
         ids["ulcerate"], ids["gojira"], ids["spirit"]
     ]
 
@@ -113,10 +116,10 @@ def test_unignore_goes_back_in_rank_position(fake):
 def test_rematch_swaps_tracks_in_place(fake):
     ids, lst = build_three(fake)
     other = fake.add_album("Gojira", "Magma", year="2016")
-    out = service.rematch_entry(entry(lst, 2)["id"], browse_id=other)
+    out = service.rematch_entry(entry(lst, 2)["id"], album_id=other)
     assert out["tracks_removed"] == 3 and out["tracks_added"] == 3
     assert out["manual_match"] and out["status"] == "matched"
-    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [ids["ulcerate"], other, ids["spirit"]]
+    assert playlist_albums(fake, lst["playlist_id"]) == [ids["ulcerate"], other, ids["spirit"]]
 
 
 def test_late_approval_lands_in_rank_position(fake):
@@ -131,7 +134,7 @@ def test_late_approval_lands_in_rank_position(fake):
     assert entry(report, 2)["status"] == "needs_review"
 
     service.build_playlist(lst["id"])
-    pid = service.get_list(lst["id"])["ytm_playlist_id"]
+    pid = service.get_list(lst["id"])["playlist_id"]
     assert playlist_albums(fake, pid) == [ids["ulcerate"], ids["gojira"]]
 
     service.set_entry_status(entry(report, 2)["id"], "matched")
@@ -158,10 +161,10 @@ def test_reorder_failure_still_records_tracks(fake, monkeypatch):
     result = service.build_playlist(lst["id"])
     assert result["albums_added"] == 1
     assert "rank position" in result["errors"][0]["error"]
-    assert all(t.set_video_id for t in tracks_of(e["id"]))
+    assert all(t.item_id for t in tracks_of(e["id"]))
     # Since it's tracked, ignoring it still cleans it up.
     service.set_entry_status(e["id"], "ignored")
-    pid = result["ytm_playlist_id"]
+    pid = result["playlist_id"]
     assert playlist_albums(fake, pid) == [ids["gojira"]]
 
 
@@ -173,9 +176,9 @@ def test_missing_set_video_ids_are_looked_up(fake, monkeypatch):
     )
     _, lst = build_three(fake)
     for e in lst["entries"]:
-        assert all(t.set_video_id for t in tracks_of(e["id"]))
+        assert all(t.item_id for t in tracks_of(e["id"]))
     service.set_entry_status(entry(lst, 1)["id"], "ignored")
-    assert len(fake.playlists[lst["ytm_playlist_id"]]) == 6
+    assert len(fake.playlists[lst["playlist_id"]]) == 6
 
 
 def test_shared_track_is_not_removed_with_the_other_album(fake):
@@ -189,7 +192,7 @@ def test_shared_track_is_not_removed_with_the_other_album(fake):
     )
     service.match_list(lst["id"])
     service.build_playlist(lst["id"])
-    pid = service.get_list(lst["id"])["ytm_playlist_id"]
+    pid = service.get_list(lst["id"])["playlist_id"]
 
     service.set_entry_status(entry(lst, 2)["id"], "ignored")
     remaining = [r["videoId"] for r in fake.playlists[pid]]
@@ -199,7 +202,7 @@ def test_shared_track_is_not_removed_with_the_other_album(fake):
 
 def test_ignore_after_tracks_were_removed_by_hand(fake):
     ids, lst = build_three(fake)
-    pid = lst["ytm_playlist_id"]
+    pid = lst["playlist_id"]
     # The user deletes two of Gojira's three tracks in YouTube Music.
     gojira_vids = {t["videoId"] for t in fake.get_album(ids["gojira"])["tracks"]}
     gojira_rows = [r for r in fake.playlists[pid] if r["videoId"] in gojira_vids]
@@ -258,7 +261,7 @@ def test_update_entry(fake):
 def test_set_status_requires_match(fake):
     lst = service.create_list(URL, "S", "T", entries((1, "Nobody", "Nothing")))
     service.match_list(lst["id"])
-    with pytest.raises(ServiceError, match="no YTM match"):
+    with pytest.raises(ServiceError, match="no YouTube Music match"):
         service.set_entry_status(entry(lst, 1)["id"], "kept")
     with pytest.raises(ServiceError):
         service.set_entry_status(entry(lst, 1)["id"], "pending")
@@ -282,7 +285,7 @@ def test_source_stats_and_overlap(fake):
     assert stats["MetalSucks"]["domain"] == "www.metalsucks.net"
     assert stats["Decibel"]["kept_rate"] is None
 
-    shared = {g["browse_id"] for g in service.overlap(min_lists=2)}
+    shared = {g["album_id"] for g in service.overlap(min_lists=2)}
     assert shared == {ids["ulcerate"], ids["gojira"]}
     assert [x["source"] for x in service.find_lists(source="decibel")] == ["Decibel"]
 
@@ -298,7 +301,7 @@ def test_bulk_status_keeps_and_ignores_with_per_entry_errors(fake):
     out = service.set_statuses([e2["id"], 99999], "ignored")
     assert out["tracks_removed"] == 3
     assert out["errors"] == [{"entry_id": 99999, "rank": None, "error": "entry 99999 not found"}]
-    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [ids["ulcerate"], ids["spirit"]]
+    assert playlist_albums(fake, lst["playlist_id"]) == [ids["ulcerate"], ids["spirit"]]
 
     with pytest.raises(ServiceError, match="no entries"):
         service.set_statuses([], "kept")

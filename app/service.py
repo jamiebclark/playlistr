@@ -2,6 +2,10 @@
 
 Every public function returns plain JSON-serializable dicts so all three
 front ends present the same data.
+
+Functions that touch a music service take `provider` ("ytm", "spotify" or "plex"); None means
+the default one (providers.default_provider). Matches, playlists and in_playlist are per
+provider; the user's kept/ignored verdict is per entry and applies to all of them.
 """
 
 from __future__ import annotations
@@ -13,27 +17,28 @@ from urllib.parse import urlparse
 
 from sqlmodel import Session, col, func, select
 
-from . import db
+from . import db, providers
 from .config import settings
 from .db import session_scope
+from .errors import ProviderError
 from .matching import rank_candidates
 from .models import (
-    PLAYLIST_STATUSES,
     BestOfList,
     Entry,
+    EntryMatch,
     EntryStatus,
     EntryTrack,
+    ListPlaylist,
     Source,
     utcnow,
 )
+from .providers import Provider, artist_names
 from .ytm import (
     ACCOUNT_KEY,
     AUTH_KEY,
     RealYTM,
     YTMError,
-    album_video_ids,
     browser_auth_from_headers,
-    get_ytm,
     set_ytm,
 )
 
@@ -49,36 +54,120 @@ class NotFound(ServiceError):
     pass
 
 
+# ---------------------------------------------------------------- providers
+
+
+def _provider(key: str | None) -> Provider:
+    key = (key or providers.default_provider()).strip().lower()
+    if key not in providers.ORDER:
+        raise ServiceError(f"unknown provider {key!r}; use one of: {', '.join(providers.ORDER)}")
+    return providers.get_provider(key)
+
+
+def _url(fn, item_id: str | None) -> str | None:
+    """A provider link, or None when it can't be made (e.g. Plex is unreachable)."""
+    if not item_id:
+        return None
+    try:
+        return fn(item_id)
+    except ProviderError:
+        return None
+
+
+def list_providers() -> list[dict[str, Any]]:
+    """Connection status of every provider, and which one is the default."""
+    default = providers.default_provider()
+    return [{**p, "default": p["key"] == default} for p in providers.statuses()]
+
+
+def _match(s: Session, e: Entry, key: str, create: bool = True) -> EntryMatch | None:
+    m = s.exec(
+        select(EntryMatch).where(EntryMatch.entry_id == e.id, EntryMatch.provider == key)
+    ).first()
+    if m is None and create:
+        m = EntryMatch(entry_id=e.id, provider=key)
+        s.add(m)
+        s.flush()
+    return m
+
+
+def _matches(s: Session, entry_ids: list[int], key: str) -> dict[int, EntryMatch]:
+    if not entry_ids:
+        return {}
+    rows = s.exec(
+        select(EntryMatch).where(col(EntryMatch.entry_id).in_(entry_ids), EntryMatch.provider == key)
+    ).all()
+    return {m.entry_id: m for m in rows}
+
+
+def _display_status(e: Entry, m: EntryMatch | None) -> EntryStatus:
+    """ignored and kept are the user's; otherwise it's how matching went on this provider.
+    A kept entry whose match here isn't confirmed shows that match's status instead."""
+    status = m.status if m else EntryStatus.pending
+    if e.verdict == EntryStatus.ignored:
+        return EntryStatus.ignored
+    if e.verdict == EntryStatus.kept and status == EntryStatus.matched:
+        return EntryStatus.kept
+    return status
+
+
+def _belongs_in_playlist(e: Entry, m: EntryMatch | None) -> bool:
+    return bool(m and m.album_id and m.status == EntryStatus.matched
+                and e.verdict != EntryStatus.ignored)
+
+
+def _playlist(s: Session, list_id: int, key: str) -> ListPlaylist | None:
+    return s.exec(
+        select(ListPlaylist).where(ListPlaylist.list_id == list_id, ListPlaylist.provider == key)
+    ).first()
+
+
 # ---------------------------------------------------------------- serializers
 
 
-def _entry_dict(e: Entry) -> dict[str, Any]:
+def _entry_dict(e: Entry, m: EntryMatch | None, prov: Provider) -> dict[str, Any]:
+    m = m or EntryMatch(entry_id=e.id, provider=prov.key)
     return {
         "id": e.id,
         "rank": e.rank,
         "artist": e.artist,
         "album": e.album,
         "year_hint": e.year_hint,
-        "status": e.status.value,
-        "match_score": e.match_score,
-        "manual_match": e.manual_match,
-        "ytm": None
-        if not e.ytm_browse_id
+        "status": _display_status(e, m).value,
+        "verdict": e.verdict.value if e.verdict else None,
+        "provider": prov.key,
+        "match_score": m.score,
+        "manual_match": m.manual,
+        "match": None
+        if not m.album_id
         else {
-            "browse_id": e.ytm_browse_id,
-            "title": e.ytm_title,
-            "artist": e.ytm_artist,
-            "year": e.ytm_year,
-            "type": e.ytm_type,
-            "url": f"https://music.youtube.com/browse/{e.ytm_browse_id}",
+            "id": m.album_id,
+            "title": m.title,
+            "artist": m.artist,
+            "year": m.year,
+            "type": m.type,
+            "url": _url(prov.album_url, m.album_id),
         },
-        "candidates": e.candidates or [],
-        "in_playlist": e.in_playlist,
+        "candidates": [{**c, "url": _url(prov.album_url, c.get("id"))} for c in m.candidates or []],
+        "in_playlist": m.in_playlist,
         "note": e.note,
     }
 
 
-def _list_dict(lst: BestOfList, source: Source, entries: list[Entry] | None = None) -> dict[str, Any]:
+def _playlists(s: Session, list_id: int) -> list[dict[str, Any]]:
+    out = []
+    for pl in s.exec(select(ListPlaylist).where(ListPlaylist.list_id == list_id)).all():
+        prov = providers.get_provider(pl.provider)
+        out.append({"provider": pl.provider, "label": prov.label, "playlist_id": pl.playlist_id,
+                    "url": _url(prov.playlist_url, pl.playlist_id)})
+    out.sort(key=lambda p: providers.ORDER.index(p["provider"]))
+    return out
+
+
+def _list_dict(s: Session, lst: BestOfList, source: Source, prov: Provider,
+               entries: list[Entry] | None = None) -> dict[str, Any]:
+    playlists = _playlists(s, lst.id)
+    mine = next((p for p in playlists if p["provider"] == prov.key), None)
     d: dict[str, Any] = {
         "id": lst.id,
         "title": lst.title,
@@ -86,19 +175,23 @@ def _list_dict(lst: BestOfList, source: Source, entries: list[Entry] | None = No
         "url": lst.url,
         "source": source.name,
         "source_id": source.id,
-        "ytm_playlist_id": lst.ytm_playlist_id,
-        "ytm_playlist_url": f"https://music.youtube.com/playlist?list={lst.ytm_playlist_id}"
-        if lst.ytm_playlist_id
-        else None,
+        "provider": prov.key,
+        "provider_label": prov.label,
+        "playlist_id": mine["playlist_id"] if mine else None,
+        "playlist_url": mine["url"] if mine else None,
+        "playlists": playlists,
         "notes": lst.notes,
         "created_at": lst.created_at.isoformat(),
     }
     if entries is not None:
+        matches = _matches(s, [e.id for e in entries], prov.key)
         counts: dict[str, int] = {}
         for e in entries:
-            counts[e.status.value] = counts.get(e.status.value, 0) + 1
+            st = _display_status(e, matches.get(e.id)).value
+            counts[st] = counts.get(st, 0) + 1
         d["counts"] = counts
-        d["entries"] = [_entry_dict(e) for e in sorted(entries, key=_entry_order)]
+        d["entries"] = [_entry_dict(e, matches.get(e.id), prov)
+                        for e in sorted(entries, key=_entry_order)]
     return d
 
 
@@ -130,13 +223,16 @@ def list_sources() -> list[dict[str, Any]]:
             lists = s.exec(select(BestOfList).where(BestOfList.source_id == src.id)).all()
             ids = [l.id for l in lists]
             counts: dict[str, int] = {}
+            total = 0
             if ids:
-                for status, n in s.exec(
-                    select(Entry.status, func.count())
+                for verdict, n in s.exec(
+                    select(Entry.verdict, func.count())
                     .where(col(Entry.list_id).in_(ids))
-                    .group_by(Entry.status)
+                    .group_by(Entry.verdict)
                 ).all():
-                    counts[status.value] = n
+                    total += n
+                    if verdict:
+                        counts[verdict.value] = n
             judged = counts.get("kept", 0) + counts.get("ignored", 0)
             rows.append(
                 {
@@ -146,7 +242,7 @@ def list_sources() -> list[dict[str, Any]]:
                     "notes": src.notes,
                     "lists": len(lists),
                     "years": sorted({l.year for l in lists if l.year}),
-                    "entries": sum(counts.values()),
+                    "entries": total,
                     "counts": counts,
                     "kept_rate": round(counts.get("kept", 0) / judged, 2) if judged else None,
                 }
@@ -233,6 +329,7 @@ def create_list(
     entries: list[dict[str, Any]],
     year: int | None = None,
     notes: str | None = None,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     url = url.strip()
     if not url:
@@ -254,10 +351,11 @@ def create_list(
             s.add(Entry(list_id=lst.id, **c))
         s.commit()
         list_id = lst.id
-    return get_list(list_id)
+    return get_list(list_id, provider=provider)
 
 
-def add_entries(list_id: int, entries: list[dict[str, Any]]) -> dict[str, Any]:
+def add_entries(list_id: int, entries: list[dict[str, Any]],
+                provider: str | None = None) -> dict[str, Any]:
     cleaned = _clean_entries(entries)
     with session_scope() as s:
         if not s.get(BestOfList, list_id):
@@ -265,30 +363,34 @@ def add_entries(list_id: int, entries: list[dict[str, Any]]) -> dict[str, Any]:
         for c in cleaned:
             s.add(Entry(list_id=list_id, **c))
         s.commit()
-    return get_list(list_id)
+    return get_list(list_id, provider=provider)
 
 
-def get_list(list_id: int) -> dict[str, Any]:
+def get_list(list_id: int, provider: str | None = None) -> dict[str, Any]:
+    prov = _provider(provider)
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
             raise NotFound(f"list {list_id} not found")
         src = s.get(Source, lst.source_id)
         entries = s.exec(select(Entry).where(Entry.list_id == list_id)).all()
-        return _list_dict(lst, src, list(entries))
+        return _list_dict(s, lst, src, prov, list(entries))
 
 
-def get_entry(entry_id: int) -> dict[str, Any]:
+def get_entry(entry_id: int, provider: str | None = None) -> dict[str, Any]:
+    prov = _provider(provider)
     with session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
             raise NotFound(f"entry {entry_id} not found")
-        out = _entry_dict(e)
+        out = _entry_dict(e, _match(s, e, prov.key, create=False), prov)
         out["list_id"] = e.list_id
         return out
 
 
-def find_lists(source: str | None = None, year: int | None = None) -> list[dict[str, Any]]:
+def find_lists(source: str | None = None, year: int | None = None,
+               provider: str | None = None) -> list[dict[str, Any]]:
+    prov = _provider(provider)
     with session_scope() as s:
         q = select(BestOfList, Source).join(Source).order_by(
             col(BestOfList.year).desc(), Source.name
@@ -300,7 +402,7 @@ def find_lists(source: str | None = None, year: int | None = None) -> list[dict[
         out = []
         for lst, src in s.exec(q).all():
             entries = s.exec(select(Entry).where(Entry.list_id == lst.id)).all()
-            d = _list_dict(lst, src, list(entries))
+            d = _list_dict(s, lst, src, prov, list(entries))
             d.pop("entries")
             d["entry_count"] = len(entries)
             out.append(d)
@@ -308,7 +410,7 @@ def find_lists(source: str | None = None, year: int | None = None) -> list[dict[
 
 
 def update_list(list_id: int, title: str | None = None, year: int | None = None,
-                notes: str | None = None) -> dict[str, Any]:
+                notes: str | None = None, provider: str | None = None) -> dict[str, Any]:
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
@@ -321,56 +423,62 @@ def update_list(list_id: int, title: str | None = None, year: int | None = None,
             lst.notes = notes
         s.add(lst)
         s.commit()
-    return get_list(list_id)
+    return get_list(list_id, provider=provider)
 
 
 def delete_list(list_id: int) -> dict[str, Any]:
-    """Removes the list from the database. The YTM playlist is left alone."""
+    """Removes the list from the database. Its playlists are left alone."""
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
             raise NotFound(f"list {list_id} not found")
+        left = _playlists(s, list_id)
         entry_ids = [e.id for e in s.exec(select(Entry).where(Entry.list_id == list_id)).all()]
-        for t in s.exec(select(EntryTrack).where(col(EntryTrack.entry_id).in_(entry_ids))).all():
+        match_ids = [m.id for m in s.exec(
+            select(EntryMatch).where(col(EntryMatch.entry_id).in_(entry_ids))).all()]
+        for t in s.exec(select(EntryTrack).where(col(EntryTrack.match_id).in_(match_ids))).all():
             s.delete(t)
+        for m in s.exec(select(EntryMatch).where(col(EntryMatch.id).in_(match_ids))).all():
+            s.delete(m)
         for e in s.exec(select(Entry).where(Entry.list_id == list_id)).all():
             s.delete(e)
+        for pl in s.exec(select(ListPlaylist).where(ListPlaylist.list_id == list_id)).all():
+            s.delete(pl)
+        s.flush()
         s.delete(lst)
         s.commit()
-        return {"deleted": list_id, "ytm_playlist_id_left_in_place": lst.ytm_playlist_id}
+        return {"deleted": list_id, "playlists_left_in_place": left}
 
 
 # ---------------------------------------------------------------- matching
 
 
-def _apply_candidate(e: Entry, score: float, cand: dict[str, Any]) -> None:
-    e.match_score = score
-    e.ytm_browse_id = cand.get("browseId")
-    e.ytm_audio_playlist_id = cand.get("audioPlaylistId") or cand.get("playlistId")
-    e.ytm_title = cand.get("title")
-    e.ytm_artist = ", ".join(a.get("name", "") for a in cand.get("artists") or [])
-    e.ytm_year = str(cand.get("year")) if cand.get("year") else None
-    e.ytm_type = cand.get("type")
+def _apply_candidate(m: EntryMatch, score: float, cand: dict[str, Any]) -> None:
+    m.score = score
+    m.album_id = cand.get("id")
+    m.title = cand.get("title")
+    m.artist = artist_names(cand)
+    m.year = str(cand.get("year")) if cand.get("year") else None
+    m.type = cand.get("type")
 
 
 def _summarize_candidate(score: float, c: dict[str, Any]) -> dict[str, Any]:
     return {
         "score": score,
-        "browse_id": c.get("browseId"),
+        "id": c.get("id"),
         "title": c.get("title"),
-        "artist": ", ".join(a.get("name", "") for a in c.get("artists") or []),
+        "artist": artist_names(c),
         "year": c.get("year"),
         "type": c.get("type"),
     }
 
 
-def _search_and_score(e: Entry, query: str | None = None) -> list[tuple[float, dict]]:
-    ytm = get_ytm()
-    results = ytm.search_albums(query or f"{e.artist} {e.album}")
+def _search_and_score(prov: Provider, e: Entry, query: str | None = None) -> list[tuple[float, dict]]:
+    results = prov.search_albums(query or f"{e.artist} {e.album}")
     ranked = rank_candidates(e.artist, e.album, results, e.year_hint)
     if not query and (not ranked or ranked[0][0] < settings.auto_match_threshold):
         # Second try with the title alone: helps with odd band-name spellings.
-        more = ytm.search_albums(e.album)
+        more = prov.search_albums(e.album)
         ranked = rank_candidates(e.artist, e.album, results + more, e.year_hint)
     return ranked
 
@@ -383,39 +491,44 @@ def _status_for(score: float) -> EntryStatus:
     return EntryStatus.no_match
 
 
-def match_list(list_id: int, rematch_all: bool = False) -> dict[str, Any]:
-    """Search YTM for each pending entry (or all non-manual, non-ignored ones if rematch_all)."""
+def match_list(list_id: int, rematch_all: bool = False, provider: str | None = None) -> dict[str, Any]:
+    """Search the provider for each pending entry (or all non-manual, unjudged ones not in the
+    playlist if rematch_all). Ignored entries are skipped."""
+    prov = _provider(provider)
     with session_scope() as s:
         if not s.get(BestOfList, list_id):
             raise NotFound(f"list {list_id} not found")
-        q = select(Entry).where(Entry.list_id == list_id)
-        entries = s.exec(q).all()
-        todo = [
-            e for e in entries
-            if e.status == EntryStatus.pending
-            or (rematch_all and not e.manual_match
-                and e.status not in (EntryStatus.ignored, EntryStatus.kept)
-                and not e.in_playlist)
-        ]
+        entries = s.exec(select(Entry).where(Entry.list_id == list_id)).all()
+        todo = []
+        for e in sorted(entries, key=_entry_order):
+            if e.verdict == EntryStatus.ignored:
+                continue
+            m = _match(s, e, prov.key)
+            if m.status == EntryStatus.pending or (
+                rematch_all and not m.manual and e.verdict is None and not m.in_playlist
+            ):
+                todo.append((e, m))
+        s.commit()
         errors = []
-        for e in sorted(todo, key=_entry_order):
+        for e, m in todo:
             try:
-                ranked = _search_and_score(e)
+                ranked = _search_and_score(prov, e)
             except Exception as exc:  # keep going; report per-entry
                 errors.append({"entry_id": e.id, "error": str(exc)})
                 continue
-            e.candidates = [_summarize_candidate(sc, c) for sc, c in ranked[:5]]
+            m.candidates = [_summarize_candidate(sc, c) for sc, c in ranked[:5]]
             if ranked:
                 score, best = ranked[0]
-                _apply_candidate(e, score, best)
-                e.status = _status_for(score)
+                _apply_candidate(m, score, best)
+                m.status = _status_for(score)
             else:
-                e.match_score = None
-                e.status = EntryStatus.no_match
-            e.updated_at = utcnow()
+                m.score = None
+                m.status = EntryStatus.no_match
+            m.updated_at = e.updated_at = utcnow()
+            s.add(m)
             s.add(e)
             s.commit()
-    report = get_list(list_id)
+    report = get_list(list_id, provider=prov.key)
     report["matched_now"] = len(todo) - len(errors)
     report["errors"] = errors
     report["needs_attention"] = [
@@ -427,195 +540,217 @@ def match_list(list_id: int, rematch_all: bool = False) -> dict[str, Any]:
 # ---------------------------------------------------------------- playlist ops
 
 
-def _owned_set_video_ids(s: Session, lst: BestOfList, exclude_entry_id: int) -> set[str]:
-    """setVideoIds already claimed by other entries of this list."""
+def _owned_item_ids(s: Session, list_id: int, key: str, exclude_match_id: int) -> set[str]:
+    """Playlist rows already claimed by other entries of this list on this provider."""
     rows = s.exec(
-        select(EntryTrack.set_video_id)
-        .join(Entry)
-        .where(Entry.list_id == lst.id, Entry.id != exclude_entry_id,
-               col(EntryTrack.set_video_id).is_not(None))
+        select(EntryTrack.item_id)
+        .join(EntryMatch, EntryTrack.match_id == EntryMatch.id)
+        .join(Entry, EntryMatch.entry_id == Entry.id)
+        .where(Entry.list_id == list_id, EntryMatch.provider == key,
+               EntryMatch.id != exclude_match_id, col(EntryTrack.item_id).is_not(None))
     ).all()
     return set(rows)
 
 
-def _resolve_set_video_ids(s: Session, lst: BestOfList, e: Entry, tracks: list[EntryTrack]) -> None:
-    """Fill missing setVideoIds from the live playlist, never taking a row another entry owns.
+def _resolve_item_ids(s: Session, prov: Provider, pl: ListPlaylist, m: EntryMatch,
+                      list_id: int, tracks: list[EntryTrack]) -> None:
+    """Fill missing row ids from the live playlist, never taking a row another entry owns.
 
-    A track still unresolved afterwards isn't in the playlist under this entry (YTM skipped it
-    as a duplicate of another entry's track, or it was removed by hand), so it's left as None.
+    A track still unresolved afterwards isn't in the playlist under this entry (it was skipped
+    as a duplicate of another entry's track, or removed by hand), so it's left as None.
     """
-    missing = [t for t in tracks if t.set_video_id is None]
+    missing = [t for t in tracks if t.item_id is None]
     if not missing:
         return
-    taken = _owned_set_video_ids(s, lst, e.id) | {t.set_video_id for t in tracks if t.set_video_id}
+    taken = _owned_item_ids(s, list_id, prov.key, m.id) | {t.item_id for t in tracks if t.item_id}
     free: dict[str, list[str]] = {}
-    for row in get_ytm().playlist_rows(lst.ytm_playlist_id):
-        if row["setVideoId"] not in taken:
-            free.setdefault(row["videoId"], []).append(row["setVideoId"])
+    for row in prov.playlist_rows(pl.playlist_id):
+        if row["item_id"] not in taken:
+            free.setdefault(row["track_id"], []).append(row["item_id"])
     for t in missing:
-        if free.get(t.video_id):
-            t.set_video_id = free[t.video_id].pop(0)
+        if free.get(t.track_id):
+            t.item_id = free[t.track_id].pop(0)
             s.add(t)
 
 
-def _remove_entry_tracks(s: Session, lst: BestOfList, e: Entry) -> int:
-    tracks = list(s.exec(select(EntryTrack).where(EntryTrack.entry_id == e.id)).all())
-    if not tracks or not lst.ytm_playlist_id:
-        e.in_playlist = False
+def _remove_match_tracks(s: Session, e: Entry, m: EntryMatch) -> int:
+    tracks = list(s.exec(select(EntryTrack).where(EntryTrack.match_id == m.id)).all())
+    pl = _playlist(s, e.list_id, m.provider)
+    if not tracks or not pl:
+        m.in_playlist = False
+        s.add(m)
         return 0
-    _resolve_set_video_ids(s, lst, e, tracks)
-    removable = [
-        {"videoId": t.video_id, "setVideoId": t.set_video_id} for t in tracks if t.set_video_id
-    ]
-    ytm = get_ytm()
+    prov = providers.get_provider(m.provider)
+    _resolve_item_ids(s, prov, pl, m, e.list_id, tracks)
+    removable = [{"track_id": t.track_id, "item_id": t.item_id} for t in tracks if t.item_id]
     try:
-        ytm.remove_tracks(lst.ytm_playlist_id, removable)
-    except YTMError:
-        # Probably a stale row (removed by hand in YTM). Retry with the rows still there;
+        prov.remove_tracks(pl.playlist_id, removable)
+    except ProviderError:
+        # Probably a stale row (removed by hand). Retry with the rows still there;
         # if this raises too, the track rows stay so a later retry can find them.
-        live = {r["setVideoId"] for r in ytm.playlist_rows(lst.ytm_playlist_id)}
-        removable = [r for r in removable if r["setVideoId"] in live]
-        ytm.remove_tracks(lst.ytm_playlist_id, removable)
+        live = {r["item_id"] for r in prov.playlist_rows(pl.playlist_id)}
+        removable = [r for r in removable if r["item_id"] in live]
+        prov.remove_tracks(pl.playlist_id, removable)
     for t in tracks:
         s.delete(t)
-    e.in_playlist = False
+    m.in_playlist = False
+    s.add(m)
     return len(removable)
 
 
-def _successor_set_video_id(s: Session, lst: BestOfList, e: Entry) -> str | None:
-    """First playlist row of the next-ranked entry already in the playlist, if any."""
+def _successor_item_id(s: Session, e: Entry, key: str) -> str | None:
+    """First playlist row of the next-ranked entry already in this provider's playlist."""
     later = [
-        x for x in s.exec(
-            select(Entry).where(
-                Entry.list_id == lst.id, Entry.in_playlist == True, Entry.id != e.id  # noqa: E712
-            )
+        (x, m) for x, m in s.exec(
+            select(Entry, EntryMatch)
+            .join(EntryMatch, EntryMatch.entry_id == Entry.id)
+            .where(Entry.list_id == e.list_id, Entry.id != e.id, EntryMatch.provider == key,
+                   EntryMatch.in_playlist == True)  # noqa: E712
         ).all()
         if _entry_order(x) > _entry_order(e)
     ]
-    for nxt in sorted(later, key=_entry_order):
-        sid = s.exec(
-            select(EntryTrack.set_video_id)
-            .where(EntryTrack.entry_id == nxt.id, col(EntryTrack.set_video_id).is_not(None))
+    for _, m in sorted(later, key=lambda xm: _entry_order(xm[0])):
+        item = s.exec(
+            select(EntryTrack.item_id)
+            .where(EntryTrack.match_id == m.id, col(EntryTrack.item_id).is_not(None))
             .order_by(EntryTrack.position)
         ).first()
-        if sid:
-            return sid
+        if item:
+            return item
     return None
 
 
-def _add_entry_tracks(s: Session, lst: BestOfList, e: Entry) -> tuple[int, str | None]:
-    """Append the entry's album, then move it into rank position.
+def _add_match_tracks(s: Session, prov: Provider, lst: BestOfList, e: Entry, m: EntryMatch,
+                      title: str | None = None) -> tuple[int, str | None]:
+    """Add the entry's album, then move it into rank position. Creates the playlist with this
+    album if the list has none on this provider yet.
 
-    Returns (tracks added, warning). Track rows are recorded as soon as YTM accepts the add,
+    Returns (tracks added, warning). Track rows are recorded as soon as the add is accepted,
     so a failure in the later lookup or reorder never leaves untracked tracks behind.
     """
-    ytm = get_ytm()
-    album = ytm.get_album(e.ytm_browse_id)
-    video_ids = album_video_ids(album)
-    if album.get("audioPlaylistId"):
-        e.ytm_audio_playlist_id = album["audioPlaylistId"]
-    if not video_ids:
-        raise YTMError(f"album {e.ytm_browse_id} has no playable tracks")
-    successor = _successor_set_video_id(s, lst, e)
-
-    mapping = ytm.add_tracks(lst.ytm_playlist_id, video_ids)
+    album = prov.get_album(m.album_id)
+    track_ids = album["track_ids"]
+    if not track_ids:
+        raise ServiceError(f"{prov.label} album {m.album_id} has no playable tracks")
+    pl = _playlist(s, lst.id, prov.key)
+    successor = None
+    if pl is None:
+        src = s.get(Source, lst.source_id)
+        pid, mapping = prov.create_playlist(
+            title or f"{src.name} – {lst.title}", f"Generated from {lst.url}", track_ids
+        )
+        pl = ListPlaylist(list_id=lst.id, provider=prov.key, playlist_id=pid)
+        s.add(pl)
+    else:
+        successor = _successor_item_id(s, e, prov.key)
+        mapping = prov.add_tracks(pl.playlist_id, track_ids)
     tracks = [
-        EntryTrack(entry_id=e.id, position=pos, video_id=vid, set_video_id=mapping.get(vid))
-        for pos, vid in enumerate(video_ids)
+        EntryTrack(match_id=m.id, position=pos, track_id=t, item_id=mapping.get(t))
+        for pos, t in enumerate(track_ids)
     ]
     for t in tracks:
         s.add(t)
-    e.in_playlist = True
-    s.add(e)
+    m.in_playlist = True
+    s.add(m)
     s.commit()
 
     try:
-        _resolve_set_video_ids(s, lst, e, tracks)
+        _resolve_item_ids(s, prov, pl, m, lst.id, tracks)
         s.commit()
         if successor:
-            ytm.move_tracks(
-                lst.ytm_playlist_id, [t.set_video_id for t in tracks if t.set_video_id], successor
-            )
+            prov.move_tracks(pl.playlist_id, [t.item_id for t in tracks if t.item_id], successor)
     except Exception as exc:  # the album is in; only its position may be off
-        return len(video_ids), f"added, but could not move into rank position: {exc}"
-    return len(video_ids), None
+        return len(track_ids), f"added, but could not move into rank position: {exc}"
+    return len(track_ids), None
 
 
-def build_playlist(list_id: int, title: str | None = None) -> dict[str, Any]:
-    """Create the playlist if needed, then add every matched/kept album not yet in it, in rank order."""
+def build_playlist(list_id: int, title: str | None = None,
+                   provider: str | None = None) -> dict[str, Any]:
+    """Add every matched/kept album not yet in the provider's playlist, in rank order.
+    The playlist is created along with the first album."""
+    prov = _provider(provider)
     with _playlist_lock, session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
             raise NotFound(f"list {list_id} not found")
-        src = s.get(Source, lst.source_id)
-        ytm = get_ytm()
-        if not lst.ytm_playlist_id:
-            name = title or f"{src.name} – {lst.title}"
-            desc = f"Generated from {lst.url}"
-            lst.ytm_playlist_id = ytm.create_playlist(name, desc, settings.playlist_privacy)
-            s.add(lst)
-            s.commit()
         entries = s.exec(select(Entry).where(Entry.list_id == list_id)).all()
+        matches = _matches(s, [e.id for e in entries], prov.key)
         added, tracks, errors = [], 0, []
         for e in sorted(entries, key=_entry_order):
-            if e.status not in PLAYLIST_STATUSES or e.in_playlist or not e.ytm_browse_id:
+            m = matches.get(e.id)
+            if not _belongs_in_playlist(e, m) or m.in_playlist:
                 continue
             try:
-                n, warning = _add_entry_tracks(s, lst, e)
+                n, warning = _add_match_tracks(s, prov, lst, e, m, title)
                 tracks += n
                 added.append(e.id)
                 if warning:
                     errors.append({"entry_id": e.id, "error": warning})
             except Exception as exc:
+                s.rollback()
                 errors.append({"entry_id": e.id, "error": str(exc)})
-            e.updated_at = utcnow()
+            m.updated_at = e.updated_at = utcnow()
+            s.add(m)
             s.add(e)
             s.commit()
-    result = get_list(list_id)
+    result = get_list(list_id, provider=prov.key)
     result.pop("entries")
     result.update({"albums_added": len(added), "tracks_added": tracks, "errors": errors})
+    if not result["playlist_id"]:
+        result["hint"] = "nothing to add yet: no entry has a confirmed match on " + prov.label
     return result
 
 
-def set_entry_status(entry_id: int, status: str, note: str | None = None) -> dict[str, Any]:
-    """User verdicts: ignored (removes from playlist), kept, or matched (accept / un-ignore)."""
+def set_entry_status(entry_id: int, status: str, note: str | None = None,
+                     provider: str | None = None) -> dict[str, Any]:
+    """User verdicts: ignored (removes it from every playlist), kept, or matched (accept the
+    provider's guess / un-ignore / un-keep)."""
     try:
         new = EntryStatus(status)
     except ValueError:
         raise ServiceError(f"unknown status {status!r}") from None
     if new not in (EntryStatus.ignored, EntryStatus.kept, EntryStatus.matched):
         raise ServiceError("status must be one of: ignored, kept, matched")
+    prov = _provider(provider)
     with _playlist_lock, session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
             raise NotFound(f"entry {entry_id} not found")
-        lst = s.get(BestOfList, e.list_id)
-        if new in (EntryStatus.kept, EntryStatus.matched) and not e.ytm_browse_id:
-            raise ServiceError("entry has no YTM match; use rematch_entry first")
-        if new == EntryStatus.kept and e.status in (EntryStatus.needs_review, EntryStatus.no_match):
+        m = _match(s, e, prov.key)
+        if new in (EntryStatus.kept, EntryStatus.matched) and not m.album_id:
+            raise ServiceError(f"entry has no {prov.label} match; use rematch_entry first")
+        if new == EntryStatus.kept and m.status != EntryStatus.matched:
             # Keeping would silently confirm a guess nobody checked.
             raise ServiceError("its match is only a guess; accept it (matched) or rematch first")
         removed = 0
-        if new == EntryStatus.ignored and e.in_playlist:
-            removed = _remove_entry_tracks(s, lst, e)
-        e.status = new
-        if new == EntryStatus.matched:
-            e.manual_match = e.manual_match or e.match_score is None or (
-                e.match_score < settings.auto_match_threshold
-            )
+        if new == EntryStatus.ignored:
+            others = s.exec(select(EntryMatch).where(EntryMatch.entry_id == e.id,
+                                                     EntryMatch.in_playlist == True)).all()  # noqa: E712
+            for other in others:
+                removed += _remove_match_tracks(s, e, other)
+            e.verdict = EntryStatus.ignored
+        elif new == EntryStatus.kept:
+            e.verdict = EntryStatus.kept
+        else:
+            e.verdict = None
+            if m.status != EntryStatus.matched:
+                m.manual = m.manual or m.score is None or m.score < settings.auto_match_threshold
+            m.status = EntryStatus.matched
         if note is not None:
             e.note = note
-        e.updated_at = utcnow()
+        e.updated_at = m.updated_at = utcnow()
         s.add(e)
+        s.add(m)
         s.commit()
-        out = _entry_dict(e)
+        out = _entry_dict(e, m, prov)
     out["tracks_removed"] = removed
-    if new in PLAYLIST_STATUSES and not out["in_playlist"]:
+    if out["status"] in ("matched", "kept") and not out["in_playlist"]:
         out["hint"] = "run build_playlist to add it"
     return out
 
 
-def set_statuses(entry_ids: list[int], status: str, note: str | None = None) -> dict[str, Any]:
+def set_statuses(entry_ids: list[int], status: str, note: str | None = None,
+                 provider: str | None = None) -> dict[str, Any]:
     """set_entry_status for several entries; one failing doesn't stop the rest."""
     if not entry_ids:
         raise ServiceError("no entries selected")
@@ -623,8 +758,8 @@ def set_statuses(entry_ids: list[int], status: str, note: str | None = None) -> 
     errors: list[dict[str, Any]] = []
     for entry_id in dict.fromkeys(entry_ids):  # de-dupe, keep order
         try:
-            updated.append(set_entry_status(entry_id, status, note))
-        except (ServiceError, YTMError) as exc:
+            updated.append(set_entry_status(entry_id, status, note, provider=provider))
+        except (ServiceError, ProviderError) as exc:
             with session_scope() as s:
                 e = s.get(Entry, entry_id)
             errors.append({"entry_id": entry_id, "rank": e.rank if e else None, "error": str(exc)})
@@ -640,48 +775,51 @@ def set_statuses(entry_ids: list[int], status: str, note: str | None = None) -> 
     return out
 
 
-def rematch_entry(entry_id: int, browse_id: str | None = None, query: str | None = None) -> dict:
-    """Point an entry at a different YTM album, by browse_id or by a new search query.
+def rematch_entry(entry_id: int, album_id: str | None = None, query: str | None = None,
+                  provider: str | None = None) -> dict:
+    """Point an entry at a different album on the provider, by album_id or by a new search.
 
     If the old album was in the playlist its tracks are removed and the new one is added.
+    The user's kept/ignored verdict is left as it is.
     """
-    if not browse_id and not query:
-        raise ServiceError("give browse_id or query")
+    if not album_id and not query:
+        raise ServiceError("give album_id or query")
+    prov = _provider(provider)
     with _playlist_lock, session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
             raise NotFound(f"entry {entry_id} not found")
         lst = s.get(BestOfList, e.list_id)
-        was_in_playlist = e.in_playlist
-        ytm = get_ytm()
+        m = _match(s, e, prov.key)
+        was_in_playlist = m.in_playlist
 
-        if browse_id:
-            album = ytm.get_album(browse_id)
-            cand = {**album, "browseId": browse_id}
-            _apply_candidate(e, 100.0, cand)
-            e.status = EntryStatus.matched
-            e.manual_match = True
+        if album_id:
+            _apply_candidate(m, 100.0, prov.get_album(album_id))
+            m.album_id = album_id
+            m.status = EntryStatus.matched
+            m.manual = True
         else:
-            ranked = _search_and_score(e, query=query)
-            e.candidates = [_summarize_candidate(sc, c) for sc, c in ranked[:5]]
+            ranked = _search_and_score(prov, e, query=query)
+            m.candidates = [_summarize_candidate(sc, c) for sc, c in ranked[:5]]
             if not ranked:
-                e.status = EntryStatus.no_match
+                m.status = EntryStatus.no_match
             else:
                 score, best = ranked[0]
-                _apply_candidate(e, score, best)
-                e.status = _status_for(score)
-                e.manual_match = False
+                _apply_candidate(m, score, best)
+                m.status = _status_for(score)
+                m.manual = False
 
         removed = added = 0
         warning = None
         if was_in_playlist:
-            removed = _remove_entry_tracks(s, lst, e)
-            if e.status in PLAYLIST_STATUSES and lst.ytm_playlist_id:
-                added, warning = _add_entry_tracks(s, lst, e)
-        e.updated_at = utcnow()
+            removed = _remove_match_tracks(s, e, m)
+            if _belongs_in_playlist(e, m):
+                added, warning = _add_match_tracks(s, prov, lst, e, m)
+        e.updated_at = m.updated_at = utcnow()
         s.add(e)
+        s.add(m)
         s.commit()
-        out = _entry_dict(e)
+        out = _entry_dict(e, m, prov)
     out.update({"tracks_removed": removed, "tracks_added": added})
     if warning:
         out["warning"] = warning
@@ -691,8 +829,9 @@ def rematch_entry(entry_id: int, browse_id: str | None = None, query: str | None
 
 
 def update_entry(entry_id: int, artist: str | None = None, album: str | None = None,
-                 rank: int | None = None) -> dict[str, Any]:
-    """Fix a typo in what was extracted. Resets the entry to pending if text changed."""
+                 rank: int | None = None, provider: str | None = None) -> dict[str, Any]:
+    """Fix a typo in what was extracted. Changed text resets matches not in a playlist to pending."""
+    prov = _provider(provider)
     with session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
@@ -704,47 +843,52 @@ def update_entry(entry_id: int, artist: str | None = None, album: str | None = N
             e.album, changed = album, True
         if rank is not None:
             e.rank = rank
-        if changed and not e.in_playlist:
-            e.status = EntryStatus.pending
-            e.manual_match = False
+        matches = s.exec(select(EntryMatch).where(EntryMatch.entry_id == e.id)).all()
+        if changed:
+            for m in matches:
+                if not m.in_playlist:
+                    m.status, m.manual = EntryStatus.pending, False
+                    s.add(m)
         e.updated_at = utcnow()
         s.add(e)
         s.commit()
-        out = _entry_dict(e)
-    if changed and out["in_playlist"]:
+        out = _entry_dict(e, next((m for m in matches if m.provider == prov.key), None), prov)
+        in_any_playlist = any(m.in_playlist for m in matches)
+    if changed and in_any_playlist:
         out["hint"] = (
             "text updated, but the album already in the playlist was kept; "
             "call rematch_entry if it's the wrong album"
         )
-    elif rank is not None and out["in_playlist"]:
+    elif rank is not None and in_any_playlist:
         out["hint"] = "rank updated; the playlist order is not changed"
     return out
 
 
-def overlap(year: int | None = None, min_lists: int = 2) -> list[dict[str, Any]]:
-    """Albums appearing on several lists (by YTM album id), most-listed first."""
+def overlap(year: int | None = None, min_lists: int = 2,
+            provider: str | None = None) -> list[dict[str, Any]]:
+    """Albums appearing on several lists (by the provider's album id), most-listed first."""
+    prov = _provider(provider)
     with session_scope() as s:
         q = (
-            select(Entry, BestOfList, Source)
+            select(Entry, EntryMatch, BestOfList, Source)
+            .join(EntryMatch, EntryMatch.entry_id == Entry.id)
             .join(BestOfList, Entry.list_id == BestOfList.id)
             .join(Source, BestOfList.source_id == Source.id)
-            .where(col(Entry.ytm_browse_id).is_not(None))
+            .where(EntryMatch.provider == prov.key, col(EntryMatch.album_id).is_not(None))
             # Only confirmed matches; needs_review / no_match still carry their best guess.
-            .where(col(Entry.status).in_(
-                [EntryStatus.matched, EntryStatus.kept, EntryStatus.ignored]
-            ))
+            .where(EntryMatch.status == EntryStatus.matched)
         )
         if year:
             q = q.where(BestOfList.year == year)
         groups: dict[str, dict[str, Any]] = {}
-        for e, lst, src in s.exec(q).all():
+        for e, m, lst, src in s.exec(q).all():
             g = groups.setdefault(
-                e.ytm_browse_id,
-                {"artist": e.ytm_artist or e.artist, "album": e.ytm_title or e.album,
-                 "browse_id": e.ytm_browse_id, "lists": []},
+                m.album_id,
+                {"artist": m.artist or e.artist, "album": m.title or e.album,
+                 "album_id": m.album_id, "url": _url(prov.album_url, m.album_id), "lists": []},
             )
             g["lists"].append({"list_id": lst.id, "source": src.name, "rank": e.rank,
-                               "status": e.status.value})
+                               "status": _display_status(e, m).value})
         rows = [g for g in groups.values() if len(g["lists"]) >= min_lists]
         rows.sort(key=lambda g: len(g["lists"]), reverse=True)
         return rows
@@ -794,3 +938,69 @@ def disconnect_ytm() -> dict[str, Any]:
     db.delete_setting(ACCOUNT_KEY)
     set_ytm(None)
     return ytm_status()
+
+
+# ---------------------------------------------------------------- Spotify login
+
+
+def _real(key: str) -> Any:
+    prov = providers.get_provider(key)
+    if not hasattr(prov, "connect"):
+        raise ServiceError(f"{key.upper()}_FAKE=1 is set, so the real {prov.label} isn't used.")
+    return prov
+
+
+def spotify_status() -> dict[str, Any]:
+    return providers.get_provider("spotify").status()
+
+
+def spotify_login_url(client_id: str | None = None) -> str:
+    """Start a Spotify login; returns the Spotify page to send the user to."""
+    from .spotify import SpotifyError, begin_login
+
+    _real("spotify")
+    try:
+        return begin_login(client_id or settings.spotify_client_id,
+                           settings.resolved_spotify_redirect_uri)
+    except SpotifyError as exc:
+        raise ServiceError(str(exc)) from exc
+
+
+def connect_spotify(callback: str) -> dict[str, Any]:
+    """Finish a login with the address Spotify redirected to (or its query string)."""
+    from .spotify import SpotifyError, finish_login
+
+    prov = _real("spotify")
+    try:
+        prov.connect(finish_login(callback))
+    except SpotifyError as exc:
+        raise ServiceError(str(exc)) from exc
+    return spotify_status()
+
+
+def disconnect_spotify() -> dict[str, Any]:
+    _real("spotify").disconnect()
+    return spotify_status()
+
+
+# ---------------------------------------------------------------- Plex login
+
+
+def plex_status() -> dict[str, Any]:
+    return providers.get_provider("plex").status()
+
+
+def connect_plex(url: str, token: str) -> dict[str, Any]:
+    from .plex import PlexError
+
+    prov = _real("plex")
+    try:
+        prov.connect(url, token)
+    except PlexError as exc:
+        raise ServiceError(str(exc)) from exc
+    return plex_status()
+
+
+def disconnect_plex() -> dict[str, Any]:
+    _real("plex").disconnect()
+    return plex_status()

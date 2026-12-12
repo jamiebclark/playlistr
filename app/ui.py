@@ -15,13 +15,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import service
+from .errors import ProviderError
 from .service import ServiceError
-from .ytm import YTMError
 
 router = APIRouter()
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 STATUSES = ["pending", "matched", "needs_review", "no_match", "kept", "ignored"]
+PROVIDER_LABELS = {"ytm": "YouTube Music", "spotify": "Spotify", "plex": "Plex"}
 
 
 def _redirect(path: str, **params: Any) -> RedirectResponse:
@@ -47,9 +48,14 @@ def _opt_int(value: str | None) -> int | None:
 
 def _row(request: Request, entry: dict[str, Any], message: str | None = None,
          error: str | None = None) -> HTMLResponse:
-    return templates.TemplateResponse(
-        request, "_entry_row.html", {"e": entry, "message": message, "error": error}
-    )
+    return templates.TemplateResponse(request, "_entry_row.html", {
+        "e": entry, "provider": entry["provider"], "message": message, "error": error,
+        "provider_label": PROVIDER_LABELS[entry["provider"]],
+    })
+
+
+def _redirect_list(list_id: int, provider: str | None, **params: Any) -> RedirectResponse:
+    return _redirect(f"/lists/{list_id}", provider=provider or None, **params)
 
 
 # ---------------------------------------------------------------- lists
@@ -61,6 +67,7 @@ def index(request: Request, source: str | None = None, year: str | None = None,
     year_i = int(year) if year and year.isdigit() else None
     return templates.TemplateResponse(request, "index.html", {
         "lists": service.find_lists(source=source or None, year=year_i),
+        "providers": service.list_providers(),
         "sources": service.list_sources(),
         "years": sorted({x["year"] for x in service.find_lists() if x["year"]}, reverse=True),
         "source": source or "", "year": year_i, "statuses": STATUSES,
@@ -90,110 +97,123 @@ def new_list(request: Request, url: str = Form(...), source: str = Form(...),
 
 
 @router.get("/lists/{list_id}", response_class=HTMLResponse)
-def list_detail(request: Request, list_id: int, msg: str | None = None, err: str | None = None):
+def list_detail(request: Request, list_id: int, provider: str | None = None,
+                msg: str | None = None, err: str | None = None):
+    lst = service.get_list(list_id, provider=provider or None)
     return templates.TemplateResponse(request, "list.html", {
-        "lst": service.get_list(list_id), "statuses": STATUSES, "msg": msg, "err": err,
+        "lst": lst, "statuses": STATUSES, "msg": msg, "err": err,
+        "provider": lst["provider"], "provider_label": lst["provider_label"],
+        "providers": service.list_providers(),
     })
 
 
 @router.post("/lists/{list_id}/match")
-def match(list_id: int, rematch_all: str = Form("")):
+def match(list_id: int, rematch_all: str = Form(""), provider: str = Form("")):
     try:
-        r = service.match_list(list_id, rematch_all=bool(rematch_all))
-    except (ServiceError, YTMError) as exc:
-        return _redirect(f"/lists/{list_id}", err=str(exc))
+        r = service.match_list(list_id, rematch_all=bool(rematch_all), provider=provider or None)
+    except (ServiceError, ProviderError) as exc:
+        return _redirect_list(list_id, provider, err=str(exc))
     msg, err = _summary(r, f"Matched {r['matched_now']}; "
                            f"{len(r['needs_attention'])} need attention")
-    return _redirect(f"/lists/{list_id}", msg=msg, err=err)
+    return _redirect_list(list_id, provider, msg=msg, err=err)
 
 
 @router.post("/lists/{list_id}/build")
-def build(list_id: int):
+def build(list_id: int, provider: str = Form("")):
     try:
-        r = service.build_playlist(list_id)
-    except (ServiceError, YTMError) as exc:
-        return _redirect(f"/lists/{list_id}", err=str(exc))
-    msg, err = _summary(r, f"Added {r['albums_added']} albums ({r['tracks_added']} tracks)")
-    return _redirect(f"/lists/{list_id}", msg=msg, err=err)
+        r = service.build_playlist(list_id, provider=provider or None)
+    except (ServiceError, ProviderError) as exc:
+        return _redirect_list(list_id, provider, err=str(exc))
+    msg, err = _summary(r, r.get("hint") or
+                        f"Added {r['albums_added']} albums ({r['tracks_added']} tracks)")
+    return _redirect_list(list_id, provider, msg=msg, err=err)
 
 
 @router.post("/lists/{list_id}/status")
-def bulk_status(list_id: int, status: str = Form(...), entry_ids: list[int] = Form([])):
+def bulk_status(list_id: int, status: str = Form(...), entry_ids: list[int] = Form([]),
+                provider: str = Form("")):
     try:
-        r = service.set_statuses(entry_ids, status)
+        r = service.set_statuses(entry_ids, status, provider=provider or None)
     except ServiceError as exc:
-        return _redirect(f"/lists/{list_id}", err=str(exc))
+        return _redirect_list(list_id, provider, err=str(exc))
     n = len(r["updated"])
     msg = f"{status.capitalize()}: {n} album{'' if n == 1 else 's'}"
     if r["tracks_removed"]:
-        msg += f", {r['tracks_removed']} tracks removed from the playlist"
+        msg += f", {r['tracks_removed']} tracks removed from playlists"
     if r.get("hint"):
         msg += ". Update the playlist to add the new ones"
     err = "; ".join(
         f"#{e['rank']}: {e['error']}" if e["rank"] is not None else f"entry {e['entry_id']}: {e['error']}"
         for e in r["errors"]
     ) or None
-    return _redirect(f"/lists/{list_id}", msg=msg + ".", err=err)
+    return _redirect_list(list_id, provider, msg=msg + ".", err=err)
 
 
 @router.post("/lists/{list_id}/edit")
-def edit_list(list_id: int, title: str = Form(...), year: str = Form(""), notes: str = Form("")):
+def edit_list(list_id: int, title: str = Form(...), year: str = Form(""), notes: str = Form(""),
+              provider: str = Form("")):
     try:
         service.update_list(list_id, title=title, year=_opt_int(year), notes=notes)
     except ServiceError as exc:
-        return _redirect(f"/lists/{list_id}", err=str(exc))
-    return _redirect(f"/lists/{list_id}", msg="Saved")
+        return _redirect_list(list_id, provider, err=str(exc))
+    return _redirect_list(list_id, provider, msg="Saved")
 
 
 @router.post("/lists/{list_id}/entries")
-def add_entries(list_id: int, entries_text: str = Form(...)):
+def add_entries(list_id: int, entries_text: str = Form(...), provider: str = Form("")):
     try:
-        lst = service.add_entries(list_id, service.parse_entries_text(entries_text))
+        lst = service.add_entries(list_id, service.parse_entries_text(entries_text),
+                                  provider=provider or None)
     except ServiceError as exc:
-        return _redirect(f"/lists/{list_id}", err=str(exc))
-    return _redirect(f"/lists/{list_id}", msg=f"Now {len(lst['entries'])} entries")
+        return _redirect_list(list_id, provider, err=str(exc))
+    return _redirect_list(list_id, provider, msg=f"Now {len(lst['entries'])} entries")
 
 
 @router.post("/lists/{list_id}/delete")
 def delete_list(list_id: int):
     r = service.delete_list(list_id)
-    note = " (the YouTube Music playlist was left in place)" if r["ytm_playlist_id_left_in_place"] else ""
+    left = ", ".join(p["label"] for p in r["playlists_left_in_place"])
+    note = f" (its playlists were left in place: {left})" if left else ""
     return _redirect("/", msg=f"Deleted list {list_id}{note}")
 
 
 # ---------------------------------------------------------------- entries (HTMX rows)
 
 
-def _entry_action(request: Request, entry_id: int, fn, *args, **kwargs) -> HTMLResponse:
+def _entry_action(request: Request, entry_id: int, provider: str, fn, *args,
+                  **kwargs) -> HTMLResponse:
+    provider = provider or None
     try:
-        out = fn(*args, **kwargs)
-    except (ServiceError, YTMError) as exc:
-        return _row(request, service.get_entry(entry_id), error=str(exc))
+        out = fn(*args, provider=provider, **kwargs)
+    except (ServiceError, ProviderError) as exc:
+        return _row(request, service.get_entry(entry_id, provider=provider), error=str(exc))
     message = out.get("warning") or out.get("hint")
     if out.get("tracks_removed"):
-        message = f"Removed {out['tracks_removed']} tracks from the playlist"
-    return _row(request, service.get_entry(entry_id), message=message)
+        message = f"Removed {out['tracks_removed']} tracks from playlists"
+    return _row(request, service.get_entry(entry_id, provider=provider), message=message)
 
 
 @router.post("/entries/{entry_id}/status", response_class=HTMLResponse)
-def entry_status(request: Request, entry_id: int, status: str = Form(...)):
-    return _entry_action(request, entry_id, service.set_entry_status, entry_id, status)
+def entry_status(request: Request, entry_id: int, status: str = Form(...),
+                 provider: str = Form("")):
+    return _entry_action(request, entry_id, provider, service.set_entry_status, entry_id, status)
 
 
 @router.post("/entries/{entry_id}/rematch", response_class=HTMLResponse)
-def entry_rematch(request: Request, entry_id: int, browse_id: str = Form(""), query: str = Form("")):
-    return _entry_action(request, entry_id, service.rematch_entry, entry_id,
-                         browse_id=browse_id or None, query=query or None)
+def entry_rematch(request: Request, entry_id: int, album_id: str = Form(""),
+                  query: str = Form(""), provider: str = Form("")):
+    return _entry_action(request, entry_id, provider, service.rematch_entry, entry_id,
+                         album_id=album_id.strip() or None, query=query or None)
 
 
 @router.post("/entries/{entry_id}/edit", response_class=HTMLResponse)
 def entry_edit(request: Request, entry_id: int, artist: str = Form(""), album: str = Form(""),
-               rank: str = Form("")):
+               rank: str = Form(""), provider: str = Form("")):
     try:
         rank_i = _opt_int(rank)
     except ServiceError as exc:
-        return _row(request, service.get_entry(entry_id), error=str(exc))
-    return _entry_action(request, entry_id, service.update_entry, entry_id,
+        return _row(request, service.get_entry(entry_id, provider=provider or None), error=str(exc))
+    return _entry_action(request, entry_id, provider, service.update_entry, entry_id,
                          artist=artist or None, album=album or None, rank=rank_i)
 
 
@@ -212,11 +232,14 @@ def source_edit(request: Request, source_id: int, notes: str = Form(""), domain:
 
 
 @router.get("/overlap", response_class=HTMLResponse)
-def overlap(request: Request, year: str | None = None, min_lists: int = 2):
+def overlap(request: Request, year: str | None = None, min_lists: int = 2,
+            provider: str | None = None):
     year_i = int(year) if year and year.isdigit() else None
+    provs = service.list_providers()
+    provider = provider or next(p["key"] for p in provs if p["default"])
     return templates.TemplateResponse(request, "overlap.html", {
-        "rows": service.overlap(year=year_i, min_lists=min_lists),
-        "year": year_i, "min_lists": min_lists,
+        "rows": service.overlap(year=year_i, min_lists=min_lists, provider=provider),
+        "year": year_i, "min_lists": min_lists, "provider": provider, "providers": provs,
     })
 
 
@@ -243,3 +266,78 @@ def ytm_connect(headers: str = Form("")):
 def ytm_disconnect():
     service.disconnect_ytm()
     return _redirect("/ytm", msg="Disconnected.")
+
+
+# ---------------------------------------------------------------- Spotify login
+
+
+@router.get("/spotify", response_class=HTMLResponse)
+def spotify_page(request: Request, msg: str | None = None, err: str | None = None):
+    return templates.TemplateResponse(request, "spotify.html", {
+        "status": service.spotify_status(), "msg": msg, "err": err,
+    })
+
+
+@router.post("/spotify/login")
+def spotify_login(client_id: str = Form("")):
+    try:
+        url = service.spotify_login_url(client_id)
+    except ServiceError as exc:
+        return _redirect("/spotify", err=str(exc))
+    return RedirectResponse(url, status_code=303)
+
+
+@router.get("/spotify/callback")
+def spotify_callback(request: Request):
+    """Used when the UI is open at the redirect URI's address (127.0.0.1 on the same machine)."""
+    return _spotify_finish(request.url.query)
+
+
+@router.post("/spotify/connect")
+def spotify_connect(callback: str = Form("")):
+    return _spotify_finish(callback)
+
+
+def _spotify_finish(callback: str) -> RedirectResponse:
+    try:
+        status = service.connect_spotify(callback)
+    except ServiceError as exc:
+        return _redirect("/spotify", err=str(exc))
+    return _redirect("/spotify", msg=f"Connected as {status['account']}.")
+
+
+@router.post("/spotify/disconnect")
+def spotify_disconnect():
+    try:
+        service.disconnect_spotify()
+    except ServiceError as exc:
+        return _redirect("/spotify", err=str(exc))
+    return _redirect("/spotify", msg="Disconnected.")
+
+
+# ---------------------------------------------------------------- Plex login
+
+
+@router.get("/plex", response_class=HTMLResponse)
+def plex_page(request: Request, msg: str | None = None, err: str | None = None):
+    return templates.TemplateResponse(request, "plex.html", {
+        "status": service.plex_status(), "msg": msg, "err": err,
+    })
+
+
+@router.post("/plex/connect")
+def plex_connect(url: str = Form(""), token: str = Form("")):
+    try:
+        status = service.connect_plex(url, token)
+    except ServiceError as exc:
+        return _redirect("/plex", err=str(exc))
+    return _redirect("/plex", msg=f"Connected to {status['account']}.")
+
+
+@router.post("/plex/disconnect")
+def plex_disconnect():
+    try:
+        service.disconnect_plex()
+    except ServiceError as exc:
+        return _redirect("/plex", err=str(exc))
+    return _redirect("/plex", msg="Disconnected.")

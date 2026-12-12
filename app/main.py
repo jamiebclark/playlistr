@@ -53,14 +53,17 @@ async def serve() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     check_data_dir()
     get_engine()  # create the tables up front
-    ytm = service.ytm_status()
-    if ytm["mode"] == "fake":
-        log.warning("YTM_FAKE=1: using the in-memory fake YouTube Music (nothing is saved to YTM)")
-    elif ytm["mode"] == "missing":
-        log.warning("YouTube Music isn't connected; paste your request headers on the web UI's "
-                    "YouTube Music page (:%s/ytm)", settings.ui_port)
+    provs = service.list_providers()
+    for p in provs:
+        if p["mode"] == "fake":
+            log.warning("%s: using the in-memory demo catalog (nothing is saved to it)", p["label"])
+        elif p["connected"]:
+            log.info("%s: %s", p["label"], p.get("account") or p.get("file") or p.get("url"))
+    if not any(p["connected"] for p in provs):
+        log.warning("No music service is connected; connect one on the web UI "
+                    "(:%s/ytm, /spotify or /plex)", settings.ui_port)
     else:
-        log.info("YouTube Music login: %s", ytm.get("account") or ytm.get("file"))
+        log.info("Default provider: %s", next(p["label"] for p in provs if p["default"]))
 
     host = os.environ.get("HOST", "0.0.0.0")
     servers = [uvicorn.Server(uvicorn.Config(create_ui_app(), host=host, port=settings.ui_port))]

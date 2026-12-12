@@ -1,10 +1,16 @@
 """Database tables.
 
-source  1──* bestof_list 1──* entry 1──* entry_track
+source  1──* bestof_list 1──* entry 1──* entry_match 1──* entry_track
+                         1──* list_playlist
 
-`entry.status` lifecycle:
+Each music service ("provider": ytm, spotify, plex) has its own match per entry and its own
+playlist per list, so one list can be matched and built on several services independently.
+
+`entry_match.status` lifecycle (per provider):
     pending ─match─> matched | needs_review | no_match
-    any ─user─> ignored (tracks removed from playlist) | kept (for Lidarr later)
+`entry.verdict` (the user's, shared by all providers):
+    None | ignored (tracks removed from every playlist) | kept (for Lidarr later)
+The status shown for an entry on a provider combines the two (see service._display_status).
 """
 
 from __future__ import annotations
@@ -30,8 +36,10 @@ class EntryStatus(str, Enum):
     kept = "kept"
 
 
-# Statuses whose album belongs in the playlist.
-PLAYLIST_STATUSES = {EntryStatus.matched, EntryStatus.kept}
+# What entry_match.status can be; ignored/kept are verdicts on the entry.
+MATCH_STATUSES = {EntryStatus.pending, EntryStatus.matched, EntryStatus.needs_review,
+                  EntryStatus.no_match}
+VERDICTS = {EntryStatus.ignored, EntryStatus.kept}
 
 
 class Source(SQLModel, table=True):
@@ -50,7 +58,6 @@ class BestOfList(SQLModel, table=True):
     title: str
     year: int | None = Field(default=None, index=True)
     url: str = Field(unique=True)
-    ytm_playlist_id: str | None = None
     notes: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -63,39 +70,68 @@ class Entry(SQLModel, table=True):
     album: str
     year_hint: int | None = None
 
-    status: EntryStatus = Field(default=EntryStatus.pending, index=True)
-    match_score: float | None = None
-    manual_match: bool = False
-
-    ytm_browse_id: str | None = None
-    ytm_audio_playlist_id: str | None = None
-    ytm_title: str | None = None
-    ytm_artist: str | None = None
-    ytm_year: str | None = None
-    ytm_type: str | None = None
-    # Top alternative search results, kept so a human (or Claude) can pick another.
-    candidates: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
-
-    in_playlist: bool = False
+    verdict: EntryStatus | None = Field(default=None, index=True)
     note: str | None = None
     updated_at: datetime = Field(default_factory=utcnow)
 
 
-class EntryTrack(SQLModel, table=True):
-    """One playlist row we added. set_video_id is what YTM needs to remove it."""
+class EntryMatch(SQLModel, table=True):
+    """An entry's album on one provider."""
 
-    __tablename__ = "entry_track"
-    __table_args__ = (UniqueConstraint("entry_id", "video_id"),)
+    __tablename__ = "entry_match"
+    __table_args__ = (UniqueConstraint("entry_id", "provider"),)
 
     id: int | None = Field(default=None, primary_key=True)
     entry_id: int = Field(foreign_key="entry.id", index=True)
+    provider: str
+
+    status: EntryStatus = Field(default=EntryStatus.pending)
+    score: float | None = None
+    manual: bool = False
+
+    album_id: str | None = None
+    title: str | None = None
+    artist: str | None = None
+    year: str | None = None
+    type: str | None = None
+    # Top alternative search results, kept so a human (or Claude) can pick another.
+    candidates: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+
+    in_playlist: bool = False
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ListPlaylist(SQLModel, table=True):
+    """A list's playlist on one provider."""
+
+    __tablename__ = "list_playlist"
+    __table_args__ = (UniqueConstraint("list_id", "provider"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    list_id: int = Field(foreign_key="bestof_list.id", index=True)
+    provider: str
+    playlist_id: str
+
+
+class EntryTrack(SQLModel, table=True):
+    """One playlist row we added for a match.
+
+    item_id identifies the row itself (YTM setVideoId, Plex playlistItemID, the track URI on
+    Spotify); it's what removing or moving the row needs.
+    """
+
+    __tablename__ = "entry_track"
+    __table_args__ = (UniqueConstraint("match_id", "track_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    match_id: int = Field(foreign_key="entry_match.id", index=True)
     position: int
-    video_id: str
-    set_video_id: str | None = None
+    track_id: str
+    item_id: str | None = None
 
 
 class AppSetting(SQLModel, table=True):
-    """Key/value settings saved from the web UI (e.g. the YouTube Music login)."""
+    """Key/value settings saved from the web UI (e.g. the music service logins)."""
 
     __tablename__ = "app_setting"
 

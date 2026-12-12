@@ -3,7 +3,7 @@ from app.matching import normalize, rank_candidates, score_candidate
 
 def result(artist, title, year="2025", type_="Album", browse_id="b1"):
     return {
-        "browseId": browse_id,
+        "id": browse_id,
         "artists": [{"name": artist}],
         "title": title,
         "year": year,
@@ -43,7 +43,7 @@ def test_year_mismatch_penalizes():
 
 
 def test_multi_artist_joined_names():
-    r = {"browseId": "b", "title": "Split", "artists": [{"name": "Panopticon"}, {"name": "Waldgefluster"}]}
+    r = {"id": "b", "title": "Split", "artists": [{"name": "Panopticon"}, {"name": "Waldgefluster"}]}
     assert score_candidate("Panopticon & Waldgefluster", "Split", r) >= 85
 
 
@@ -54,4 +54,4 @@ def test_rank_candidates_dedupes_and_sorts():
         result("Gojira", "Ascension", browse_id="y"),
     ]
     ranked = rank_candidates("Gojira", "Ascension", results)
-    assert [r["browseId"] for _, r in ranked] == ["y", "x"]
+    assert [r["id"] for _, r in ranked] == ["y", "x"]

@@ -1,4 +1,5 @@
-<tr id="entry-{{ e.id }}" class="{{ e.status }}" hx-target="this" hx-swap="outerHTML">
+<tr id="entry-{{ e.id }}" class="{{ e.status }}" hx-target="this" hx-swap="outerHTML"
+    hx-vals='{"provider": "{{ provider }}"}'>
   <td><input type="checkbox" name="entry_ids" value="{{ e.id }}" form="bulk" aria-label="Select #{{ e.rank }}"></td>
   <td class="num">{{ e.rank if e.rank is not none else "" }}</td>
   <td>
@@ -14,36 +15,37 @@
     </details>
   </td>
   <td>
-    <span class="badge b-{{ e.status }}">{{ e.status.replace('_', ' ') }}</span>
+    <span class="badge b-{{ e.status }}">{% if e.status == "no_match" and provider == "plex" %}not in library{% else %}{{ e.status.replace('_', ' ') }}{% endif %}</span>
+    {% if e.verdict == "kept" and e.status != "kept" %}<div class="small muted">kept</div>{% endif %}
     {% if e.in_playlist %}<div class="small muted">in playlist</div>{% endif %}
     {% if e.manual_match %}<div class="small muted">manual</div>{% endif %}
   </td>
   <td class="num">{{ "%.0f"|format(e.match_score) if e.match_score is not none else "" }}</td>
   <td>
-    {% if e.ytm %}
+    {% if e.match %}
       {% if e.status in ("needs_review", "no_match") %}<span class="small muted">best guess:</span>{% endif %}
-      <a href="{{ e.ytm.url }}" target="_blank" rel="noopener">{{ e.ytm.title }}</a><br>
-      <span class="muted">{{ e.ytm.artist }}{% if e.ytm.year %} · {{ e.ytm.year }}{% endif %}{% if e.ytm.type %} · {{ e.ytm.type }}{% endif %}</span>
+      {% if e.match.url %}<a href="{{ e.match.url }}" target="_blank" rel="noopener">{{ e.match.title }}</a>{% else %}{{ e.match.title }}{% endif %}<br>
+      <span class="muted">{{ e.match.artist }}{% if e.match.year %} · {{ e.match.year }}{% endif %}{% if e.match.type %} · {{ e.match.type }}{% endif %}</span>
     {% else %}<span class="muted">—</span>{% endif %}
     {% if e.candidates or e.status in ("needs_review", "no_match") %}
     <details {% if e.status in ("needs_review", "no_match") %}open{% endif %}>
       <summary>other matches</summary>
       <ul class="cands">
-        {% for c in e.candidates %}{% if not e.ytm or c.browse_id != e.ytm.browse_id %}
+        {% for c in e.candidates %}{% if not e.match or c.id != e.match.id %}
         <li>
-          <button hx-post="/entries/{{ e.id }}/rematch" hx-vals='{"browse_id": "{{ c.browse_id }}"}'>Use</button>
+          <button hx-post="/entries/{{ e.id }}/rematch" hx-vals='{"album_id": "{{ c.id }}"}'>Use</button>
           <span class="muted small">{{ "%.0f"|format(c.score) }}</span>
-          <a href="https://music.youtube.com/browse/{{ c.browse_id }}" target="_blank" rel="noopener">{{ c.title }}</a>
+          {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}
           <span class="muted small">{{ c.artist }}{% if c.year %} · {{ c.year }}{% endif %}{% if c.type %} · {{ c.type }}{% endif %}</span>
         </li>
         {% endif %}{% endfor %}
       </ul>
       <form hx-post="/entries/{{ e.id }}/rematch">
-        <input name="query" placeholder="search YouTube Music…" size="24">
+        <input name="query" placeholder="search {{ provider_label }}…" size="24">
         <button>Search</button>
       </form>
       <form hx-post="/entries/{{ e.id }}/rematch" style="margin-top:4px">
-        <input name="browse_id" placeholder="MPREb_… album id" size="24">
+        <input name="album_id" placeholder="{{ provider_label }} album id" size="24">
         <button>Use id</button>
       </form>
     </details>
@@ -51,14 +53,14 @@
   </td>
   <td>
     <div class="actions">
-      {% if e.ytm and e.status in ("needs_review", "no_match") %}
+      {% if e.match and e.status in ("needs_review", "no_match") %}
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "matched"}' title="The best guess is right">Accept</button>
       {% endif %}
-      {% if e.ytm and e.status in ("matched", "ignored") %}
+      {% if e.match and e.status in ("matched", "ignored") %}
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "kept"}'>Keep</button>
       {% endif %}
       {% if e.status == "kept" or e.status == "ignored" %}
-        {% if e.ytm %}<button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "matched"}'>Undo</button>{% endif %}
+        {% if e.match %}<button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "matched"}'>Undo</button>{% endif %}
       {% endif %}
       {% if e.status != "ignored" %}
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "ignored"}'>Ignore</button>

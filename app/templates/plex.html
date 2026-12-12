@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Plex · Playlistr{% endblock %}
+{% block content %}
+<h1>Plex</h1>
+<p class="muted">Plex matches against your own music library, so "not in library" means the album
+  isn't there (yet), not that the match failed.</p>
+
+{% if status.mode == "fake" %}
+<p>Using the demo catalog (<code>PLEX_FAKE=1</code>); nothing is sent to Plex.</p>
+{% else %}
+{% if status.mode == "saved" %}
+<p>Connected to <strong>{{ status.account or status.url }}</strong> at <code>{{ status.url }}</code>.</p>
+<form method="post" action="/plex/disconnect">
+  <button>Disconnect</button>
+  <span class="muted">Forgets the saved server and token (PLEX_URL/PLEX_TOKEN, if set, are used again).</span>
+</form>
+<h2>Reconnect</h2>
+{% elif status.mode == "env" %}
+<p>Using <code>PLEX_URL</code> / <code>PLEX_TOKEN</code> ({{ status.url }}). A server connected below is used instead.</p>
+<h2>Connect</h2>
+{% else %}
+<p><strong>Not connected.</strong></p>
+<h2>Connect</h2>
+{% endif %}
+<ol>
+  <li><strong>Server URL</strong>: the address Playlistr can reach your Plex Media Server at, e.g.
+    <code>http://192.168.1.10:32400</code>.</li>
+  <li><strong>Token</strong>: in Plex Web, open any item → ⋯ → <strong>Get Info</strong> →
+    <strong>View XML</strong>; the token is the <code>X-Plex-Token=…</code> at the end of that page's address.</li>
+</ol>
+<form method="post" action="/plex/connect">
+  <div class="grid">
+    <label>Server URL</label><input name="url" value="{{ status.url or '' }}" placeholder="http://192.168.1.10:32400" required>
+    <label>Token</label><input name="token" type="password" required autocomplete="off">
+  </div>
+  <p><button class="primary" data-busy="Checking with Plex…">Connect</button></p>
+</form>
+<p class="muted">Every music library on the server is searched, unless <code>PLEX_LIBRARIES</code>
+  names some. The token is saved in Playlistr's database; treat backups of the data folder like a password.</p>
+{% endif %}
+{% endblock %}

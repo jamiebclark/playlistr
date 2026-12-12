@@ -60,6 +60,11 @@
     .cands li { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; }
     .grid { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; align-items: center; max-width: 720px; }
     .htmx-request { opacity: .5; }
+    .tabs { display: flex; gap: 4px; margin: 12px 0 0; border-bottom: 1px solid var(--line); }
+    .tabs a { padding: 6px 12px; text-decoration: none; color: var(--muted);
+              border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; }
+    .tabs a.active { color: var(--fg); border-color: var(--line); background: var(--card);
+                     margin-bottom: -1px; }
   </style>
 </head>
 <body>
@@ -71,6 +76,8 @@
       <a href="/sources">Sources</a>
       <a href="/overlap">Overlap</a>
       <a href="/ytm">YouTube Music</a>
+      <a href="/spotify">Spotify</a>
+      <a href="/plex">Plex</a>
     </nav>
   </header>
   <main>

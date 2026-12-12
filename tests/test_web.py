@@ -37,7 +37,7 @@ def test_api_flow(client):
     assert [e["status"] for e in r.json()["entries"]] == ["matched", "needs_review", "matched"]
 
     r = client.post(f"/api/lists/{list_id}/playlist")
-    assert r.json()["albums_added"] == 2 and r.json()["ytm_playlist_url"]
+    assert r.json()["albums_added"] == 2 and r.json()["playlist_url"]
 
     e2 = client.get(f"/api/lists/{list_id}").json()["entries"][1]
     r = client.post(f"/api/entries/{e2['id']}/status", json={"status": "kept"})
@@ -104,7 +104,7 @@ def test_ui_row_actions(client):
     r = client.post(f"/entries/{e2['id']}/edit", data={"rank": "abc"})
     assert "row-err" in r.text
 
-    r = client.post(f"/entries/{e1['id']}/rematch", data={"browse_id": "nope"})
+    r = client.post(f"/entries/{e1['id']}/rematch", data={"album_id": "nope"})
     assert "row-err" in r.text and "no album nope" in r.text
 
     src = client.get("/api/sources").json()[0]
@@ -145,3 +145,33 @@ def test_ui_bulk_status(client):
 
     r = client.post("/api/entries/status", json={"entry_ids": [ids[2]], "status": "ignored"})
     assert r.json()["updated"][0]["id"] == ids[2]
+
+
+def test_provider_pages_and_tabs(client):
+    from app import providers
+    from app.providers import FakeProvider
+
+    spot = FakeProvider("spotify", "Spotify")
+    spot.add_album("Gojira", "Fortitude")
+    providers.set_provider("spotify", spot)
+
+    assert "Not connected" in client.get("/plex").text
+    r = client.post("/plex/connect", data={"url": "", "token": ""}, follow_redirects=True)
+    assert "Enter both" in r.text
+    assert "SPOTIFY_FAKE=1" in client.get("/spotify").text
+    assert {p["key"]: p["connected"] for p in client.get("/api/providers").json()} == {
+        "ytm": False, "spotify": True, "plex": False}
+
+    lst = client.post("/api/lists", json=BODY).json()
+    page = client.get(f"/lists/{lst['id']}?provider=spotify").text
+    assert "Spotify match" in page and 'class="active">Spotify' in page
+    assert '"provider": "spotify"' in page  # rows post back to the same provider
+
+    r = client.post(f"/lists/{lst['id']}/match", data={"provider": "spotify"}, follow_redirects=False)
+    assert "provider=spotify" in r.headers["location"]
+    r = client.post(f"/lists/{lst['id']}/build", data={"provider": "spotify"}, follow_redirects=True)
+    assert "Added 1 albums" in r.text and "Spotify playlist" in r.text
+    e3 = client.get(f"/api/lists/{lst['id']}", params={"provider": "spotify"}).json()["entries"][2]
+    r = client.post(f"/entries/{e3['id']}/status", data={"status": "ignored", "provider": "spotify"})
+    assert "Removed 3 tracks" in r.text
+    assert client.get("/api/lists/1", params={"provider": "tidal"}).status_code == 400
