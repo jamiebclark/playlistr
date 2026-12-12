@@ -16,10 +16,17 @@
   {% for st in statuses %}{% if lst.counts.get(st) %}<span class="badge b-{{ st }}">{{ st.replace('_', ' ') }} {{ lst.counts[st] }}</span> {% endif %}{% endfor %}
 </p>
 
+{% set pending = lst.counts.get("pending", 0) %}
+{% set ns = namespace(to_add=0, to_send=0) %}
+{% for e in lst.entries %}
+  {% if e.status in ("matched", "kept") and not e.in_playlist %}{% set ns.to_add = ns.to_add + 1 %}{% endif %}
+  {% if e.verdict == "kept" and not e.lidarr %}{% set ns.to_send = ns.to_send + 1 %}{% endif %}
+{% endfor %}
 <div class="toolbar">
   <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
     <input type="hidden" name="provider" value="{{ provider }}">
-    <button class="primary" data-busy="Matching… (this can take a minute)">Match pending</button>
+    <button {% if pending %}class="primary"{% endif %} data-busy="Matching… (this can take a minute)"
+      {% if not pending %}title="Nothing is waiting to be matched on {{ provider_label }}"{% endif %}>Match pending{% if pending %} ({{ pending }}){% endif %}</button>
   </form>
   <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
     <input type="hidden" name="rematch_all" value="1">
@@ -28,17 +35,18 @@
   </form>
   <form class="inline" method="post" action="/lists/{{ lst.id }}/build">
     <input type="hidden" name="provider" value="{{ provider }}">
-    <button class="primary" data-busy="Building playlist…">{% if lst.playlist_id %}Update{% else %}Build{% endif %} {{ provider_label }} playlist</button>
+    <button {% if ns.to_add and not pending %}class="primary"{% endif %} data-busy="Building playlist…"
+      title="{% if ns.to_add %}Adds {{ ns.to_add }} album{{ '' if ns.to_add == 1 else 's' }} not in the playlist yet{% else %}Every matched album is already in the playlist{% endif %}">{% if lst.playlist_id %}Update{% else %}Build{% endif %} {{ provider_label }} playlist{% if ns.to_add and lst.playlist_id %} (+{{ ns.to_add }}){% endif %}</button>
   </form>
   {% if lidarr.connected %}
   <form class="inline" method="post" action="/lists/{{ lst.id }}/lidarr">
     <input type="hidden" name="provider" value="{{ provider }}">
-    <button data-busy="Sending to Lidarr…" title="Add every kept album not sent yet to Lidarr">Send kept to Lidarr</button>
+    <button data-busy="Sending to Lidarr…" title="Add every kept album not sent yet to Lidarr">Send kept to Lidarr{% if ns.to_send %} ({{ ns.to_send }}){% endif %}</button>
   </form>
   {% endif %}
 </div>
 
-<form id="bulk" class="toolbar" method="post" action="/lists/{{ lst.id }}/status">
+<form id="bulk" class="toolbar" method="post" action="/lists/{{ lst.id }}/status" hidden>
   <input type="hidden" name="provider" value="{{ provider }}">
   <span class="small muted"><span id="bulk-count">0</span> selected:</span>
   <button name="status" value="kept">Keep</button>
@@ -64,6 +72,7 @@
     const update = () => {
       const n = [...boxes()].filter(b => b.checked).length;
       document.getElementById("bulk-count").textContent = n;
+      document.getElementById("bulk").hidden = n === 0;
       all.checked = n > 0 && n === boxes().length;
       all.indeterminate = n > 0 && n < boxes().length;
     };

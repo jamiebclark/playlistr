@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import service
 from app.main import create_ui_app
 
 
@@ -72,7 +73,7 @@ def test_ui_pages(client):
     detail = r.headers["location"].split("?")[0]
 
     r = client.post(f"{detail}/match")
-    assert "Matched 2" in r.text and "b-matched" in r.text
+    assert "Searched 2: 2 matched" in r.text and "b-matched" in r.text
     r = client.post(f"{detail}/build")
     assert "Added 2 albums" in r.text and "music.youtube.com/playlist" in r.text
 
@@ -99,7 +100,7 @@ def test_ui_row_actions(client):
     assert "Removed 3 tracks" in r.text
 
     r = client.post(f"/entries/{e2['id']}/status", data={"status": "matched"})
-    assert "run build_playlist" in r.text
+    assert "Update the playlist to add it" in r.text
 
     r = client.post(f"/entries/{e2['id']}/edit", data={"rank": "abc"})
     assert "row-err" in r.text
@@ -175,3 +176,13 @@ def test_provider_pages_and_tabs(client):
     r = client.post(f"/entries/{e3['id']}/status", data={"status": "ignored", "provider": "spotify"})
     assert "Removed 3 tracks" in r.text
     assert client.get("/api/lists/1", params={"provider": "tidal"}).status_code == 400
+
+
+def test_row_hints_name_buttons_not_tools(client, fake):
+    fake.add_album("Gojira", "Fortitude")
+    lst = service.create_list("https://x/hints", "Decibel", "Hints",
+                              [{"rank": 1, "artist": "Gojira", "album": "Fortitude"}])
+    service.match_list(lst["id"])
+    entry_id = service.get_list(lst["id"])["entries"][0]["id"]
+    row = client.post(f"/entries/{entry_id}/status", data={"status": "kept"}).text
+    assert "Update the playlist to add it" in row and "build_playlist" not in row

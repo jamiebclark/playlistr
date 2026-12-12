@@ -40,7 +40,7 @@
   <p><button>Save</button></p>
 </form>
 {% endif %}
-<h2>Reconnect</h2>
+<details class="reconnect"><summary>Reconnect (another address, or a new API key)</summary>
 {% else %}
 <p><strong>Not connected.</strong></p>
 <h2>Connect</h2>
@@ -59,4 +59,5 @@
 </form>
 <p class="muted">The first root folder and its default profiles are used until you choose others.
   The API key is saved in Playlistr's database; treat backups of the data folder like a password.</p>
+{% if status.connected %}</details>{% endif %}
 {% endblock %}
