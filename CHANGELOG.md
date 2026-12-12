@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.2.0 (2026-12-12)
+
+### Features
+
+- **docker**: Run as PUID/PGID and take ownership of the data dir on start
+  ([`6b0887d`](https://github.com/jamiebclark/playlistr/commit/6b0887d3421a043cb3337fc6417b9f7f99a28c85))
+
+
 ## v0.1.1 (2026-12-12)
 
 ### Bug Fixes
