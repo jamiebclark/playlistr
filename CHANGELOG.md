@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.7.1 (2026-12-12)
+
+### Bug Fixes
+
+- **ui**: Make the next step and each button's effect clearer
+  ([#4](https://github.com/jamiebclark/playlistr/pull/4),
+  [`2cb140e`](https://github.com/jamiebclark/playlistr/commit/2cb140ed8edc5800ce23775cb9896ac71ece8ec5))
+
+
 ## v0.7.0 (2026-12-12)
 
 ### Features
