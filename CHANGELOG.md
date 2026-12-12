@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.3.1 (2026-12-12)
+
+### Bug Fixes
+
+- **mcp**: Refuse to start with the example PUBLIC_URL
+  ([`8ac9ca8`](https://github.com/jamiebclark/playlistr/commit/8ac9ca8f8668949b6ccc8deb50791cfead12f466))
+
+
 ## v0.3.0 (2026-12-12)
 
 ### Continuous Integration
