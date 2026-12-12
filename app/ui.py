@@ -243,6 +243,16 @@ def overlap(request: Request, year: str | None = None, min_lists: int = 2,
     })
 
 
+# ---------------------------------------------------------------- setup
+
+
+@router.get("/setup", response_class=HTMLResponse)
+def setup_page(request: Request):
+    return templates.TemplateResponse(request, "setup.html", {
+        "providers": service.list_providers(),
+    })
+
+
 # ---------------------------------------------------------------- YouTube Music login
 
 

@@ -130,7 +130,7 @@ an album removes it from every service's playlist.
 
 ### YouTube Music
 
-Open `http://<server-ip>:8080/ytm` (the **YouTube Music** link in the menu) and follow the steps
+Open `http://<server-ip>:8080/ytm` (**Setup → YouTube Music** in the menu) and follow the steps
 on the page:
 
 1. In a desktop browser, open [music.youtube.com](https://music.youtube.com) signed in to the
@@ -170,7 +170,7 @@ Spotify only lets registered apps edit playlists, so you create a (free, private
 4. To use other Spotify accounts than the app owner's, add them (up to five) under **User
    Management** in the app.
 
-Then open `http://<server-ip>:8080/spotify` (**Spotify** in the menu), paste the Client ID and
+Then open `http://<server-ip>:8080/spotify` (**Setup → Spotify**), paste the Client ID and
 click **Continue to Spotify**. Approve access. Spotify then sends your browser to
 `127.0.0.1`, which only loads if Playlistr runs on the computer you're using. Usually it won't
 load, and that's fine: copy the whole address from the address bar (it contains `?code=`), paste
@@ -192,7 +192,7 @@ check: albums that aren't there show as **not in library**.
    inside the container, so use the IP rather than `localhost`).
 2. Find your token: in Plex Web open any album → **⋯** → **Get Info** → **View XML**. The token is
    the `X-Plex-Token=` value at the end of the address of the page that opens.
-3. Open `http://<server-ip>:8080/plex` (**Plex** in the menu), enter both and click **Connect**.
+3. Open `http://<server-ip>:8080/plex` (**Setup → Plex**), enter both and click **Connect**.
 
 **Check:** the page says **Connected to \<server name\> (\<music libraries\>)**. Playlistr reads
 the album list once and refreshes it every five minutes, so an album you just added may take
