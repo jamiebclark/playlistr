@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ lst.title }} · Playlistr{% endblock %}
+{% block content %}
+<h1>{{ lst.title }}</h1>
+<p class="muted">
+  {{ lst.source }}{% if lst.year %} · {{ lst.year }}{% endif %} ·
+  <a href="{{ lst.url }}" target="_blank" rel="noopener">article ↗</a>
+  {% if lst.ytm_playlist_url %} · <a href="{{ lst.ytm_playlist_url }}" target="_blank" rel="noopener">YouTube Music playlist ↗</a>{% endif %}
+</p>
+<p class="small">
+  {% for st in statuses %}{% if lst.counts.get(st) %}<span class="badge b-{{ st }}">{{ st.replace('_', ' ') }} {{ lst.counts[st] }}</span> {% endif %}{% endfor %}
+</p>
+
+<div class="toolbar">
+  <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
+    <button class="primary" data-busy="Matching… (this can take a minute)">Match pending</button>
+  </form>
+  <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
+    <input type="hidden" name="rematch_all" value="1">
+    <button data-busy="Re-matching…" title="Re-search every entry that isn't manual, kept, ignored or already in the playlist">Re-match all</button>
+  </form>
+  <form class="inline" method="post" action="/lists/{{ lst.id }}/build">
+    <button class="primary" data-busy="Building playlist…">{% if lst.ytm_playlist_id %}Update playlist{% else %}Build playlist{% endif %}</button>
+  </form>
+</div>
+
+<table>
+  <thead>
+    <tr><th class="num">#</th><th>From the list</th><th>Status</th><th class="num">Score</th>
+        <th>YouTube Music match</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+  {% for e in lst.entries %}{% include "_entry_row.html" %}{% endfor %}
+  </tbody>
+</table>
+
+<details style="margin-top:24px">
+  <summary>Add more entries</summary>
+  <form method="post" action="/lists/{{ lst.id }}/entries">
+    <textarea name="entries_text" rows="6" placeholder="26. Artist - Album"></textarea>
+    <button>Add</button>
+  </form>
+</details>
+
+<details style="margin-top:12px">
+  <summary>Edit or delete this list</summary>
+  <form method="post" action="/lists/{{ lst.id }}/edit">
+    <div class="grid">
+      <label>Title</label><input name="title" value="{{ lst.title }}">
+      <label>Year</label><input name="year" value="{{ lst.year or '' }}" size="6">
+      <label>Notes</label><input name="notes" value="{{ lst.notes or '' }}">
+    </div>
+    <p><button>Save</button></p>
+  </form>
+  <form method="post" action="/lists/{{ lst.id }}/delete"
+        onsubmit="return confirm('Delete this list from Playlistr? The YouTube Music playlist is kept.')">
+    <button>Delete list</button>
+  </form>
+</details>
+{% endblock %}

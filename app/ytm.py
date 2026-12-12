@@ -118,6 +118,25 @@ class FakeYTM:
         self.playlists: dict[str, list[dict[str, str]]] = {}
         self._ids = itertools.count(1)
 
+    @classmethod
+    def demo(cls) -> FakeYTM:
+        """A small catalog for clicking around the UI with YTM_FAKE=1."""
+        fake = cls()
+        for artist, title, year in [
+            ("Ulcerate", "Cutting the Throat of God", "2024"),
+            ("Blood Incantation", "Absolute Elsewhere", "2024"),
+            ("Deafheaven", "Lonely Power", "2025"),
+            ("Gojira", "Fortitude", "2021"),
+            ("Gojira", "Magma", "2016"),
+            ("Spirit Adrift", "Ascension", "2025"),
+            ("Mgła", "Age of Excuse", "2019"),
+            ("Panopticon", "The Rime of Memory", "2023"),
+            ("Kvelertak", "Endling", "2023"),
+            ("Chat Pile", "Cool World", "2024"),
+        ]:
+            fake.add_album(artist, title, year, tracks=4)
+        return fake
+
     def add_album(self, artist: str, title: str, year: str = "2025", tracks: int = 3) -> str:
         n = next(self._ids)
         bid = f"MPREb_fake{n}"
@@ -194,7 +213,7 @@ def get_ytm() -> YTMClient:
     with _client_lock:
         if _client is None:
             if settings.ytm_fake:
-                _client = FakeYTM()
+                _client = FakeYTM.demo()
             else:
                 path = settings.resolved_ytm_auth_file
                 if not path.exists():

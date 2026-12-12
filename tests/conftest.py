@@ -1,6 +1,12 @@
-import pytest
+import os
+import tempfile
 
-from app import db, ytm
+# Keep fastmcp's OAuth state out of the real home dir; must be set before fastmcp is imported.
+os.environ["FASTMCP_HOME"] = tempfile.mkdtemp(prefix="playlistr-fastmcp-")
+
+import pytest  # noqa: E402
+
+from app import db, ytm  # noqa: E402
 from app.ytm import FakeYTM
 
 

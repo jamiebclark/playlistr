@@ -6,6 +6,7 @@ front ends present the same data.
 
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 from urllib.parse import urlparse
@@ -31,6 +32,10 @@ _playlist_lock = threading.Lock()
 
 
 class ServiceError(ValueError):
+    pass
+
+
+class NotFound(ServiceError):
     pass
 
 
@@ -143,7 +148,7 @@ def update_source(source_id: int, notes: str | None = None, domain: str | None =
     with session_scope() as s:
         src = s.get(Source, source_id)
         if not src:
-            raise ServiceError(f"source {source_id} not found")
+            raise NotFound(f"source {source_id} not found")
         if notes is not None:
             src.notes = notes
         if domain is not None:
@@ -176,6 +181,38 @@ def _clean_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             )
         except (TypeError, ValueError):
             raise ServiceError(f"entry #{i + 1} has a non-numeric rank or year: {raw}") from None
+    return out
+
+
+_LINE_RE = re.compile(r"^\s*(?:#?(?P<rank>\d+)\s*[.):-]?\s+)?(?P<rest>.+?)\s*$")
+_SEP_RE = re.compile(r"\s+[-–—]\s+")
+_YEAR_SUFFIX_RE = re.compile(r"\s*[\(\[]((?:19|20)\d{2})[\)\]]\s*$")
+
+
+def parse_entries_text(text: str) -> list[dict[str, Any]]:
+    """Parse `rank. Artist - Album` lines (rank and a trailing `(year)` optional).
+
+    Splits on the first ` - ` / en dash / em dash, so album titles may contain dashes.
+    Lines without a rank are numbered after the highest rank seen so far.
+    """
+    out: list[dict[str, Any]] = []
+    last_rank = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        m = _LINE_RE.match(line)
+        parts = _SEP_RE.split(m.group("rest"), maxsplit=1)
+        if len(parts) != 2:
+            raise ServiceError(f"line {n}: expected 'Artist - Album', got {line.strip()!r}")
+        artist, album = parts
+        year = None
+        if ym := _YEAR_SUFFIX_RE.search(album):
+            year, album = int(ym.group(1)), album[: ym.start()]
+        rank = int(m.group("rank")) if m.group("rank") else last_rank + 1
+        last_rank = max(last_rank, rank)
+        out.append({"rank": rank, "artist": artist.strip(), "album": album.strip(), "year": year})
+    if not out:
+        raise ServiceError("no entries found")
     return out
 
 
@@ -214,7 +251,7 @@ def add_entries(list_id: int, entries: list[dict[str, Any]]) -> dict[str, Any]:
     cleaned = _clean_entries(entries)
     with session_scope() as s:
         if not s.get(BestOfList, list_id):
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         for c in cleaned:
             s.add(Entry(list_id=list_id, **c))
         s.commit()
@@ -225,10 +262,20 @@ def get_list(list_id: int) -> dict[str, Any]:
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         src = s.get(Source, lst.source_id)
         entries = s.exec(select(Entry).where(Entry.list_id == list_id)).all()
         return _list_dict(lst, src, list(entries))
+
+
+def get_entry(entry_id: int) -> dict[str, Any]:
+    with session_scope() as s:
+        e = s.get(Entry, entry_id)
+        if not e:
+            raise NotFound(f"entry {entry_id} not found")
+        out = _entry_dict(e)
+        out["list_id"] = e.list_id
+        return out
 
 
 def find_lists(source: str | None = None, year: int | None = None) -> list[dict[str, Any]]:
@@ -255,7 +302,7 @@ def update_list(list_id: int, title: str | None = None, year: int | None = None,
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         if title is not None:
             lst.title = title
         if year is not None:
@@ -272,7 +319,7 @@ def delete_list(list_id: int) -> dict[str, Any]:
     with session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         entry_ids = [e.id for e in s.exec(select(Entry).where(Entry.list_id == list_id)).all()]
         for t in s.exec(select(EntryTrack).where(col(EntryTrack.entry_id).in_(entry_ids))).all():
             s.delete(t)
@@ -330,7 +377,7 @@ def match_list(list_id: int, rematch_all: bool = False) -> dict[str, Any]:
     """Search YTM for each pending entry (or all non-manual, non-ignored ones if rematch_all)."""
     with session_scope() as s:
         if not s.get(BestOfList, list_id):
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         q = select(Entry).where(Entry.list_id == list_id)
         entries = s.exec(q).all()
         todo = [
@@ -482,7 +529,7 @@ def build_playlist(list_id: int, title: str | None = None) -> dict[str, Any]:
     with _playlist_lock, session_scope() as s:
         lst = s.get(BestOfList, list_id)
         if not lst:
-            raise ServiceError(f"list {list_id} not found")
+            raise NotFound(f"list {list_id} not found")
         src = s.get(Source, lst.source_id)
         ytm = get_ytm()
         if not lst.ytm_playlist_id:
@@ -524,7 +571,7 @@ def set_entry_status(entry_id: int, status: str, note: str | None = None) -> dic
     with _playlist_lock, session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
-            raise ServiceError(f"entry {entry_id} not found")
+            raise NotFound(f"entry {entry_id} not found")
         lst = s.get(BestOfList, e.list_id)
         if new in (EntryStatus.kept, EntryStatus.matched) and not e.ytm_browse_id:
             raise ServiceError("entry has no YTM match; use rematch_entry first")
@@ -558,7 +605,7 @@ def rematch_entry(entry_id: int, browse_id: str | None = None, query: str | None
     with _playlist_lock, session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
-            raise ServiceError(f"entry {entry_id} not found")
+            raise NotFound(f"entry {entry_id} not found")
         lst = s.get(BestOfList, e.list_id)
         was_in_playlist = e.in_playlist
         ytm = get_ytm()
@@ -604,7 +651,7 @@ def update_entry(entry_id: int, artist: str | None = None, album: str | None = N
     with session_scope() as s:
         e = s.get(Entry, entry_id)
         if not e:
-            raise ServiceError(f"entry {entry_id} not found")
+            raise NotFound(f"entry {entry_id} not found")
         changed = False
         if artist and artist != e.artist:
             e.artist, changed = artist, True

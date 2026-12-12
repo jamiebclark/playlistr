@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Lists</h1>
+<form class="toolbar" method="get" action="/">
+  <select name="source">
+    <option value="">All sources</option>
+    {% for s in sources %}<option {% if s.name|lower == source|lower %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+  </select>
+  <select name="year">
+    <option value="">All years</option>
+    {% for y in years %}<option {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+  </select>
+  <button>Filter</button>
+  <a class="btn" href="/lists/new">+ New list</a>
+</form>
+
+{% if lists %}
+<table>
+  <thead>
+    <tr><th>Year</th><th>Source</th><th>Title</th><th class="num">Entries</th>
+        {% for st in statuses %}<th class="num">{{ st.replace('_', ' ') }}</th>{% endfor %}
+        <th>Playlist</th></tr>
+  </thead>
+  <tbody>
+  {% for l in lists %}
+    <tr>
+      <td>{{ l.year or "" }}</td>
+      <td>{{ l.source }}</td>
+      <td><a href="/lists/{{ l.id }}">{{ l.title }}</a></td>
+      <td class="num">{{ l.entry_count }}</td>
+      {% for st in statuses %}<td class="num">{{ l.counts.get(st, "") }}</td>{% endfor %}
+      <td>{% if l.ytm_playlist_url %}<a href="{{ l.ytm_playlist_url }}" target="_blank" rel="noopener">Open ↗</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No lists yet. <a href="/lists/new">Add one</a>, or ask Claude to import a URL.</p>
+{% endif %}
+{% endblock %}

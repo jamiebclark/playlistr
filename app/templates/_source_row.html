@@ -1,0 +1,17 @@
+<tr id="source-{{ s.id }}">
+  <td><a href="/?source={{ s.name|urlencode }}">{{ s.name }}</a></td>
+  <td class="muted">{{ s.domain or "" }}</td>
+  <td class="num">{{ s.lists }}</td>
+  <td>{{ s.years|join(", ") }}</td>
+  <td class="num">{{ s.entries }}</td>
+  <td class="num">{{ s.counts.get("kept", "") }}</td>
+  <td class="num">{{ s.counts.get("ignored", "") }}</td>
+  <td class="num">{{ "%d%%"|format(s.kept_rate * 100) if s.kept_rate is not none else "—" }}</td>
+  <td>
+    <form hx-post="/sources/{{ s.id }}" hx-target="#source-{{ s.id }}" hx-swap="outerHTML">
+      <input type="hidden" name="domain" value="{{ s.domain or '' }}">
+      <input name="notes" value="{{ s.notes or '' }}" size="30">
+      <button>Save</button>{% if saved %} <span class="small muted">saved</span>{% endif %}
+    </form>
+  </td>
+</tr>

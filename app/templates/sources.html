@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sources · Playlistr{% endblock %}
+{% block content %}
+<h1>Sources</h1>
+<p class="muted">Kept rate = kept ÷ (kept + ignored): how often a site surfaced something you liked.</p>
+<table>
+  <thead>
+    <tr><th>Source</th><th>Domain</th><th class="num">Lists</th><th>Years</th><th class="num">Entries</th>
+        <th class="num">Kept</th><th class="num">Ignored</th><th class="num">Kept rate</th><th>Notes</th></tr>
+  </thead>
+  <tbody>
+  {% for s in sources %}{% include "_source_row.html" %}{% endfor %}
+  </tbody>
+</table>
+{% if not sources %}<p class="muted">No sources yet. They're created along with lists.</p>{% endif %}
+{% endblock %}

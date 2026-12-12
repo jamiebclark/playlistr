@@ -1,0 +1,109 @@
+"""The JSON API and the HTML UI, both against FakeYTM."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_ui_app
+
+
+@pytest.fixture
+def client(fake):
+    fake.add_album("Ulcerate", "Cutting the Throat of God")
+    fake.add_album("Deafheaven", "Lonely Power")
+    fake.add_album("Gojira", "Fortitude")
+    return TestClient(create_ui_app())
+
+
+BODY = {
+    "url": "https://www.decibelmagazine.com/top-40-2025",
+    "source": "Decibel",
+    "title": "Top 40 of 2025",
+    "year": 2025,
+    "entries": [
+        {"rank": 1, "artist": "Ulcerate", "album": "Cutting the Throat of God"},
+        {"rank": 2, "artist": "Deafheaven", "album": "Lonely People With Power"},
+        {"rank": 3, "artist": "Gojira", "album": "Fortitude"},
+    ],
+}
+
+
+def test_api_flow(client):
+    assert client.get("/api/health").json()["ok"]
+    r = client.post("/api/lists", json=BODY)
+    assert r.status_code == 201
+    list_id = r.json()["id"]
+
+    r = client.post(f"/api/lists/{list_id}/match")
+    assert [e["status"] for e in r.json()["entries"]] == ["matched", "needs_review", "matched"]
+
+    r = client.post(f"/api/lists/{list_id}/playlist")
+    assert r.json()["albums_added"] == 2 and r.json()["ytm_playlist_url"]
+
+    e2 = client.get(f"/api/lists/{list_id}").json()["entries"][1]
+    r = client.post(f"/api/entries/{e2['id']}/status", json={"status": "kept"})
+    assert r.json()["hint"] == "run build_playlist to add it"
+    assert client.post(f"/api/lists/{list_id}/playlist").json()["albums_added"] == 1
+
+    assert client.get("/api/sources").json()[0]["kept_rate"] == 1.0
+    assert len(client.get("/api/lists", params={"year": 2025}).json()) == 1
+
+
+def test_api_errors(client):
+    assert client.get("/api/lists/999").status_code == 404
+    client.post("/api/lists", json=BODY)
+    r = client.post("/api/lists", json=BODY)
+    assert r.status_code == 400 and "list_id=1" in r.json()["error"]
+    assert client.post("/api/entries/1/status", json={"status": "bogus"}).status_code == 400
+    assert client.post("/api/lists", json={**BODY, "url": "x", "entries": [{"artist": "A"}]}).status_code == 422
+
+
+def test_ui_pages(client):
+    assert "No lists yet" in client.get("/").text
+    assert client.get("/lists/new").status_code == 200
+
+    r = client.post("/lists/new", data={
+        "url": BODY["url"], "source": "Decibel", "title": "Top 40", "year": "2025",
+        "entries_text": "1. Ulcerate - Cutting the Throat of God\n2. Gojira - Fortitude",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    detail = r.headers["location"].split("?")[0]
+
+    r = client.post(f"{detail}/match")
+    assert "Matched 2" in r.text and "b-matched" in r.text
+    r = client.post(f"{detail}/build")
+    assert "Added 2 albums" in r.text and "music.youtube.com/playlist" in r.text
+
+    for page in ("/", "/sources", "/overlap"):
+        assert client.get(page).status_code == 200
+
+
+def test_ui_form_error_keeps_input(client):
+    r = client.post("/lists/new", data={
+        "url": "u", "source": "S", "title": "T", "entries_text": "no separator here",
+    })
+    assert r.status_code == 400
+    assert "expected &#39;Artist - Album&#39;" in r.text and "no separator here" in r.text
+
+
+def test_ui_row_actions(client):
+    lst = client.post("/api/lists", json=BODY).json()
+    client.post(f"/api/lists/{lst['id']}/match")
+    client.post(f"/api/lists/{lst['id']}/playlist")
+    e1, e2, _ = client.get(f"/api/lists/{lst['id']}").json()["entries"]
+
+    r = client.post(f"/entries/{e1['id']}/status", data={"status": "ignored"})
+    assert r.text.startswith(f'<tr id="entry-{e1["id"]}" class="ignored"')
+    assert "Removed 3 tracks" in r.text
+
+    r = client.post(f"/entries/{e2['id']}/status", data={"status": "matched"})
+    assert "run build_playlist" in r.text
+
+    r = client.post(f"/entries/{e2['id']}/edit", data={"rank": "abc"})
+    assert "row-err" in r.text
+
+    r = client.post(f"/entries/{e1['id']}/rematch", data={"browse_id": "nope"})
+    assert "row-err" in r.text and "no album nope" in r.text
+
+    src = client.get("/api/sources").json()[0]
+    r = client.post(f"/sources/{src['id']}", data={"notes": "solid", "domain": src["domain"]})
+    assert "saved" in r.text and 'value="solid"' in r.text

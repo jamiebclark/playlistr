@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}New list · Playlistr{% endblock %}
+{% block content %}
+<h1>New list</h1>
+<p class="muted">Paste the albums one per line. Claude can do this for you through the MCP connector; this form is the manual route.</p>
+<form method="post" action="/lists/new">
+  <div class="grid">
+    <label for="url">URL</label>
+    <input id="url" name="url" required value="{{ form.url or '' }}" placeholder="https://www.metalsucks.net/…">
+    <label for="source">Source</label>
+    <input id="source" name="source" required value="{{ form.source or '' }}" placeholder="MetalSucks">
+    <label for="title">Title</label>
+    <input id="title" name="title" required value="{{ form.title or '' }}" placeholder="Top 25 Metal Albums of 2025">
+    <label for="year">Year</label>
+    <input id="year" name="year" value="{{ form.year or '' }}" size="6">
+    <label for="notes">Notes</label>
+    <input id="notes" name="notes" value="{{ form.notes or '' }}">
+  </div>
+  <h2>Entries</h2>
+  <textarea name="entries_text" rows="18" required placeholder="1. Ulcerate - Cutting the Throat of God
+2. Deafheaven - Lonely People With Power (2025)
+3) Gojira – Fortitude">{{ form.entries_text or '' }}</textarea>
+  <p class="muted small">Format: <code>rank. Artist - Album</code>. Rank and a trailing <code>(year)</code> are optional; the first <code> - </code>, en dash or em dash splits artist from album.</p>
+  <button class="primary">Create list</button>
+</form>
+{% endblock %}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Playlistr{% endblock %}</title>
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <style>
+    :root {
+      --bg: #fafafa; --fg: #1d1d1f; --muted: #6b6b70; --line: #e2e2e6; --card: #fff;
+      --accent: #c0392b; --ok: #1e8e3e; --warn: #b26a00; --bad: #b3261e; --info: #1a5fb4;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141416; --fg: #e8e8ea; --muted: #9a9aa2; --line: #2c2c31; --card: #1c1c1f;
+        --accent: #e5604f; --ok: #5cc77a; --warn: #f0a640; --bad: #f2786d; --info: #7fb2f0;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg);
+           font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    header { display: flex; gap: 20px; align-items: baseline; padding: 12px 20px;
+             border-bottom: 1px solid var(--line); background: var(--card); }
+    header .brand { font-weight: 700; color: var(--accent); text-decoration: none; font-size: 16px; }
+    header nav a { color: var(--fg); text-decoration: none; margin-right: 14px; }
+    header nav a:hover { color: var(--accent); }
+    main { padding: 20px; max-width: 1280px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 16px; margin: 24px 0 8px; }
+    a { color: var(--info); }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; background: var(--card); }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 12px; color: var(--muted); font-weight: 600; }
+    tr.ignored td { opacity: .55; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px;
+             font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+    .b-matched { color: var(--ok); } .b-kept { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+    .b-needs_review { color: var(--warn); } .b-no_match { color: var(--bad); }
+    .b-ignored { color: var(--muted); } .b-pending { color: var(--info); }
+    .flash { padding: 8px 12px; border-radius: 6px; margin: 0 0 12px; border: 1px solid; }
+    .flash.ok { color: var(--ok); } .flash.err { color: var(--bad); }
+    .row-msg { font-size: 12px; margin-top: 4px; color: var(--warn); }
+    .row-err { font-size: 12px; margin-top: 4px; color: var(--bad); }
+    button, .btn { font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 5px; cursor: pointer;
+             border: 1px solid var(--line); background: var(--card); color: var(--fg); text-decoration: none; }
+    button:hover, .btn:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: .5; cursor: wait; }
+    input, textarea, select { font: inherit; padding: 4px 6px; border: 1px solid var(--line);
+             border-radius: 5px; background: var(--bg); color: var(--fg); }
+    textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+    form.inline { display: inline; }
+    .actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+    details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+    .cands { margin: 6px 0; padding: 0; list-style: none; }
+    .cands li { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; }
+    .grid { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; align-items: center; max-width: 720px; }
+    .htmx-request { opacity: .5; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">Playlistr</a>
+    <nav>
+      <a href="/">Lists</a>
+      <a href="/lists/new">New list</a>
+      <a href="/sources">Sources</a>
+      <a href="/overlap">Overlap</a>
+    </nav>
+  </header>
+  <main>
+    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    // Long-running form posts (match, build): disable the button and say so.
+    document.addEventListener("submit", (ev) => {
+      const b = ev.target.querySelector("button[data-busy]");
+      if (b) { b.disabled = true; b.textContent = b.dataset.busy; }
+    });
+  </script>
+</body>
+</html>
