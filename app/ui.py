@@ -103,7 +103,7 @@ def list_detail(request: Request, list_id: int, provider: str | None = None,
     return templates.TemplateResponse(request, "list.html", {
         "lst": lst, "statuses": STATUSES, "msg": msg, "err": err,
         "provider": lst["provider"], "provider_label": lst["provider_label"],
-        "providers": service.list_providers(),
+        "providers": service.list_providers(), "lidarr": service.lidarr_status(),
     })
 
 
@@ -127,6 +127,25 @@ def build(list_id: int, provider: str = Form("")):
     msg, err = _summary(r, r.get("hint") or
                         f"Added {r['albums_added']} albums ({r['tracks_added']} tracks)")
     return _redirect_list(list_id, provider, msg=msg, err=err)
+
+
+@router.post("/lists/{list_id}/lidarr")
+def send_to_lidarr(list_id: int, retry: str = Form(""), provider: str = Form("")):
+    try:
+        r = service.send_to_lidarr(list_id=list_id, retry=bool(retry))
+    except ServiceError as exc:
+        return _redirect_list(list_id, provider, err=str(exc))
+    if r.get("hint"):
+        return _redirect_list(list_id, provider, msg=r["hint"].capitalize())
+    parts = [f"{len(r['added'])} added to Lidarr"]
+    if r["in_lidarr"]:
+        parts.append(f"{len(r['in_lidarr'])} already there")
+    if r["needs_attention"]:
+        parts.append(f"{len(r['needs_attention'])} need a choice (see the Lidarr line under each)")
+    if r["skipped"] and not r["needs_attention"]:
+        parts.append(f"{r['skipped']} sent before")
+    err = "; ".join(f"#{e['rank']}: {e['error']}" for e in r["errors"]) or None
+    return _redirect_list(list_id, provider, msg=", ".join(parts), err=err)
 
 
 @router.post("/lists/{list_id}/status")
@@ -206,6 +225,24 @@ def entry_rematch(request: Request, entry_id: int, album_id: str = Form(""),
                          album_id=album_id.strip() or None, query=query or None)
 
 
+@router.post("/entries/{entry_id}/lidarr", response_class=HTMLResponse)
+def entry_lidarr(request: Request, entry_id: int, mbid: str = Form(""), provider: str = Form("")):
+    """Send one kept entry: as the given candidate, or by looking it up again."""
+    message = error = None
+    try:
+        if mbid.strip():
+            service.pick_lidarr_album(entry_id, mbid)
+            message = "Sent to Lidarr"
+        else:
+            r = service.send_to_lidarr(entry_ids=[entry_id])
+            if r["errors"]:
+                error = r["errors"][0]["error"]
+    except ServiceError as exc:
+        error = str(exc)
+    return _row(request, service.get_entry(entry_id, provider=provider or None),
+                message=message, error=error)
+
+
 @router.post("/entries/{entry_id}/edit", response_class=HTMLResponse)
 def entry_edit(request: Request, entry_id: int, artist: str = Form(""), album: str = Form(""),
                rank: str = Form(""), provider: str = Form("")):
@@ -249,7 +286,7 @@ def overlap(request: Request, year: str | None = None, min_lists: int = 2,
 @router.get("/setup", response_class=HTMLResponse)
 def setup_page(request: Request):
     return templates.TemplateResponse(request, "setup.html", {
-        "providers": service.list_providers(),
+        "providers": service.list_providers(), "lidarr": service.lidarr_status(),
     })
 
 
@@ -367,3 +404,46 @@ def plex_disconnect():
     except ServiceError as exc:
         return _redirect("/plex", err=str(exc))
     return _redirect("/plex", msg="Disconnected.")
+
+
+# ---------------------------------------------------------------- Lidarr
+
+
+@router.get("/lidarr", response_class=HTMLResponse)
+def lidarr_page(request: Request, msg: str | None = None, err: str | None = None):
+    status = service.lidarr_status()
+    options, opt_err = None, None
+    if status["connected"]:
+        try:
+            options = service.lidarr_options()
+        except ServiceError as exc:
+            opt_err = str(exc)
+    return templates.TemplateResponse(request, "lidarr.html", {
+        "status": status, "options": options, "opt_err": opt_err, "msg": msg, "err": err,
+    })
+
+
+@router.post("/lidarr/connect")
+def lidarr_connect(url: str = Form(""), api_key: str = Form("")):
+    try:
+        status = service.connect_lidarr(url, api_key)
+    except ServiceError as exc:
+        return _redirect("/lidarr", err=str(exc))
+    return _redirect("/lidarr", msg=f"Connected to {status['account']}.")
+
+
+@router.post("/lidarr/disconnect")
+def lidarr_disconnect():
+    service.disconnect_lidarr()
+    return _redirect("/lidarr", msg="Disconnected.")
+
+
+@router.post("/lidarr/options")
+def lidarr_options(root_folder: str = Form(""), quality_profile_id: str = Form(""),
+                   metadata_profile_id: str = Form(""), search: str = Form("")):
+    try:
+        service.set_lidarr_options(root_folder, _opt_int(quality_profile_id) or 0,
+                                   _opt_int(metadata_profile_id) or 0, bool(search))
+    except ServiceError as exc:
+        return _redirect("/lidarr", err=str(exc))
+    return _redirect("/lidarr", msg="Saved.")

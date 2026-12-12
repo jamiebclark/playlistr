@@ -95,6 +95,26 @@ class PlexConnectIn(BaseModel):
     token: str
 
 
+class LidarrConnectIn(BaseModel):
+    url: str
+    api_key: str
+
+
+class LidarrOptionsIn(BaseModel):
+    root_folder: str
+    quality_profile_id: int
+    metadata_profile_id: int
+    search: bool = True
+
+
+class LidarrSendIn(BaseModel):
+    entry_ids: list[int]
+
+
+class LidarrPickIn(BaseModel):
+    mbid: str = Field(description="A candidate's id: the MusicBrainz release group")
+
+
 # Every endpoint that touches a music service takes ?provider=ytm|spotify|plex (default: the
 # first connected one, or DEFAULT_PROVIDER).
 
@@ -105,7 +125,8 @@ def _dump(entries: list[EntryIn]) -> list[dict[str, Any]]:
 
 @router.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, **{p["key"]: p["mode"] for p in service.list_providers()}}
+    return {"ok": True, **{p["key"]: p["mode"] for p in service.list_providers()},
+            "lidarr": "saved" if service.lidarr_status()["connected"] else "missing"}
 
 
 @router.get("/providers")
@@ -236,3 +257,44 @@ def connect_plex(body: PlexConnectIn) -> dict[str, Any]:
 @router.delete("/plex")
 def disconnect_plex() -> dict[str, Any]:
     return service.disconnect_plex()
+
+
+@router.get("/lidarr")
+def lidarr_status() -> dict[str, Any]:
+    return service.lidarr_status()
+
+
+@router.put("/lidarr")
+def connect_lidarr(body: LidarrConnectIn) -> dict[str, Any]:
+    return service.connect_lidarr(body.url, body.api_key)
+
+
+@router.delete("/lidarr")
+def disconnect_lidarr() -> dict[str, Any]:
+    return service.disconnect_lidarr()
+
+
+@router.get("/lidarr/options")
+def lidarr_options() -> dict[str, Any]:
+    return service.lidarr_options()
+
+
+@router.put("/lidarr/options")
+def set_lidarr_options(body: LidarrOptionsIn) -> dict[str, Any]:
+    return service.set_lidarr_options(body.root_folder, body.quality_profile_id,
+                                      body.metadata_profile_id, body.search)
+
+
+@router.post("/lists/{list_id}/lidarr")
+def send_list_to_lidarr(list_id: int, retry: bool = False) -> dict[str, Any]:
+    return service.send_to_lidarr(list_id=list_id, retry=retry)
+
+
+@router.post("/entries/lidarr")
+def send_entries_to_lidarr(body: LidarrSendIn) -> dict[str, Any]:
+    return service.send_to_lidarr(entry_ids=body.entry_ids)
+
+
+@router.post("/entries/{entry_id}/lidarr")
+def pick_lidarr_album(entry_id: int, body: LidarrPickIn) -> dict[str, Any]:
+    return service.pick_lidarr_album(entry_id, body.mbid)

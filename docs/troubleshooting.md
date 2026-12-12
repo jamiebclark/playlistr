@@ -205,6 +205,29 @@ The album list is refreshed every five minutes, so wait if you just added it. Ot
 differ too much from the list's spelling: use **other matches** → search with your own words, or
 paste its id (the number after `/library/metadata/` in the album's address in Plex Web).
 
+## Lidarr
+
+### "Couldn't reach Lidarr at …" or "doesn't look like Lidarr"
+
+Use the address the container can reach, with its port (usually `:8686`), not `localhost`. If
+Lidarr has a URL base (Settings → General), include it: `http://192.168.1.10:8686/lidarr`.
+
+### "Lidarr rejected the API key"
+
+Copy it again from Lidarr's **Settings → General → Security → API Key** and reconnect.
+
+### An album shows "Lidarr: not on MusicBrainz"
+
+Lidarr only knows albums that are on MusicBrainz. Check [musicbrainz.org](https://musicbrainz.org);
+if it's there under another spelling, paste its release group id (the id in the address of its
+release group page) on the album's Lidarr line. If it isn't, wait for someone to add it, or
+add it yourself, then click **Look up again** (MusicBrainz changes reach Lidarr within a day).
+
+### "Lidarr said 400: …" when adding
+
+Usually the root folder or a profile no longer exists in Lidarr. Open **Setup → Lidarr**, pick
+them again under **New albums** and click **Save**, then send again; failed albums are retried.
+
 ## Upgrading to multi-service versions
 
 The first start of a version with Spotify and Plex support converts the database in place: each

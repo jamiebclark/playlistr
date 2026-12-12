@@ -15,18 +15,22 @@ import threading
 from typing import Any
 from urllib.parse import urlparse
 
+from sqlalchemy.orm import object_session
 from sqlmodel import Session, col, func, select
 
-from . import db, providers
+from . import db, lidarr, providers
 from .config import settings
 from .db import session_scope
 from .errors import ProviderError
+from .lidarr import LidarrError
 from .matching import rank_candidates
 from .models import (
     BestOfList,
     Entry,
+    EntryLidarr,
     EntryMatch,
     EntryStatus,
+    LidarrStatus,
     EntryTrack,
     ListPlaylist,
     Source,
@@ -125,8 +129,13 @@ def _playlist(s: Session, list_id: int, key: str) -> ListPlaylist | None:
 # ---------------------------------------------------------------- serializers
 
 
-def _entry_dict(e: Entry, m: EntryMatch | None, prov: Provider) -> dict[str, Any]:
+def _entry_dict(e: Entry, m: EntryMatch | None, prov: Provider,
+                lidarr_rec: EntryLidarr | None | bool = False) -> dict[str, Any]:
+    """lidarr_rec: the entry's Lidarr record if already loaded (None: it has none)."""
     m = m or EntryMatch(entry_id=e.id, provider=prov.key)
+    if lidarr_rec is False:
+        s = object_session(e)
+        lidarr_rec = _lidarr_record(s, e.id) if s else None
     return {
         "id": e.id,
         "rank": e.rank,
@@ -151,6 +160,7 @@ def _entry_dict(e: Entry, m: EntryMatch | None, prov: Provider) -> dict[str, Any
         "candidates": [{**c, "url": _url(prov.album_url, c.get("id"))} for c in m.candidates or []],
         "in_playlist": m.in_playlist,
         "note": e.note,
+        "lidarr": _lidarr_dict(lidarr_rec) if lidarr_rec else None,
     }
 
 
@@ -190,7 +200,9 @@ def _list_dict(s: Session, lst: BestOfList, source: Source, prov: Provider,
             st = _display_status(e, matches.get(e.id)).value
             counts[st] = counts.get(st, 0) + 1
         d["counts"] = counts
-        d["entries"] = [_entry_dict(e, matches.get(e.id), prov)
+        recs = {r.entry_id: r for r in s.exec(select(EntryLidarr).where(
+            col(EntryLidarr.entry_id).in_([e.id for e in entries]))).all()}
+        d["entries"] = [_entry_dict(e, matches.get(e.id), prov, recs.get(e.id))
                         for e in sorted(entries, key=_entry_order)]
     return d
 
@@ -440,6 +452,8 @@ def delete_list(list_id: int) -> dict[str, Any]:
             s.delete(t)
         for m in s.exec(select(EntryMatch).where(col(EntryMatch.id).in_(match_ids))).all():
             s.delete(m)
+        for r in s.exec(select(EntryLidarr).where(col(EntryLidarr.entry_id).in_(entry_ids))).all():
+            s.delete(r)
         for e in s.exec(select(Entry).where(Entry.list_id == list_id)).all():
             s.delete(e)
         for pl in s.exec(select(ListPlaylist).where(ListPlaylist.list_id == list_id)).all():
@@ -1025,3 +1039,183 @@ def set_plex_libraries(titles: list[str]) -> dict[str, Any]:
     except PlexError as exc:
         raise ServiceError(str(exc)) from exc
     return plex_status()
+
+
+# ---------------------------------------------------------------- Lidarr
+
+# One Lidarr send at a time, so two clicks can't add the same album twice.
+_lidarr_lock = threading.Lock()
+
+
+def _lidarr_record(s: Session, entry_id: int) -> EntryLidarr | None:
+    return s.exec(select(EntryLidarr).where(EntryLidarr.entry_id == entry_id)).first()
+
+
+def _lidarr_dict(r: EntryLidarr) -> dict[str, Any]:
+    url = lidarr.get_lidarr().album_url
+    out: dict[str, Any] = {
+        "status": r.status.value, "score": r.score, "manual": r.manual, "mbid": r.mbid,
+        "title": r.title, "artist": r.artist, "year": r.year, "url": url(r.mbid),
+        "message": r.message,
+    }
+    if r.status in (LidarrStatus.needs_review, LidarrStatus.not_found):
+        out["candidates"] = [{**c, "url": url(c.get("id"))} for c in r.candidates or []]
+    return out
+
+
+def _lidarr_call(fn, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except LidarrError as exc:
+        raise ServiceError(str(exc)) from exc
+
+
+def lidarr_status() -> dict[str, Any]:
+    return lidarr.get_lidarr().status()
+
+
+def connect_lidarr(url: str, api_key: str) -> dict[str, Any]:
+    _lidarr_call(lidarr.get_lidarr().connect, url, api_key)
+    return lidarr_status()
+
+
+def disconnect_lidarr() -> dict[str, Any]:
+    lidarr.get_lidarr().disconnect()
+    return lidarr_status()
+
+
+def lidarr_options() -> dict[str, Any]:
+    """Root folders and profiles Lidarr offers for new albums. Asks Lidarr."""
+    return _lidarr_call(lidarr.get_lidarr().options)
+
+
+def set_lidarr_options(root_folder: str, quality_profile_id: int, metadata_profile_id: int,
+                       search: bool = True) -> dict[str, Any]:
+    _lidarr_call(lidarr.get_lidarr().set_options, root_folder, quality_profile_id,
+                 metadata_profile_id, search)
+    return lidarr_status()
+
+
+def _lidarr_add(r: EntryLidarr, album: dict[str, Any], score: float) -> None:
+    how, album_id = lidarr.get_lidarr().add(album)
+    cand = lidarr.candidate(album)
+    r.status = LidarrStatus.added if how == "added" else LidarrStatus.in_lidarr
+    r.score, r.mbid, r.lidarr_album_id = score, cand["id"], album_id
+    r.title, r.artist, r.year = cand["title"], artist_names(cand), cand["year"]
+    r.candidates, r.message = [], None
+
+
+def _lidarr_ranked(e: Entry, raw: dict[str, dict[str, Any]]) -> list[tuple[float, dict]]:
+    return rank_candidates(e.artist, e.album, [lidarr.candidate(a) for a in raw.values()],
+                           e.year_hint)
+
+
+def _lidarr_resolve(r: EntryLidarr, e: Entry) -> None:
+    """Look the entry up in Lidarr and add it if the best result is a confident match."""
+    lid = lidarr.get_lidarr()
+    raw = {a.get("foreignAlbumId"): a for a in lid.lookup(f"{e.artist} {e.album}")}
+    ranked = _lidarr_ranked(e, raw)
+    if not ranked or ranked[0][0] < settings.auto_match_threshold:
+        # Second try with the title alone, as for the music services.
+        raw.update({a.get("foreignAlbumId"): a for a in lid.lookup(e.album)})
+        ranked = _lidarr_ranked(e, raw)
+    if ranked and ranked[0][0] >= settings.auto_match_threshold:
+        _lidarr_add(r, raw[ranked[0][1]["id"]], ranked[0][0])
+        return
+    r.status = (LidarrStatus.needs_review if ranked and ranked[0][0] >= settings.review_threshold
+                else LidarrStatus.not_found)
+    r.score = ranked[0][0] if ranked else None
+    r.mbid = r.title = r.artist = r.year = None
+    r.candidates = [_summarize_candidate(sc, c) for sc, c in ranked[:5]]
+    r.message = None
+
+
+def _lidarr_summary(e: Entry, r: EntryLidarr) -> dict[str, Any]:
+    return {"id": e.id, "rank": e.rank, "artist": e.artist, "album": e.album,
+            "lidarr": _lidarr_dict(r)}
+
+
+def send_to_lidarr(list_id: int | None = None, entry_ids: list[int] | None = None,
+                   retry: bool = False) -> dict[str, Any]:
+    """Send kept entries to Lidarr: every kept entry of a list, or the given entries.
+
+    A confident MusicBrainz match is added (monitored, and searched for if so configured);
+    otherwise the entry is left needs_review (pick a candidate with pick_lidarr_album) or
+    not_found. Entries already sent are skipped. needs_review / not_found entries of a list
+    are only looked up again with retry=True; named entry_ids always are.
+    """
+    if (list_id is None) == (entry_ids is None):
+        raise ServiceError("give either list_id or entry_ids")
+    _lidarr_call(lidarr.get_lidarr().api)
+    out: dict[str, Any] = {"added": [], "in_lidarr": [], "needs_attention": [], "errors": [],
+                           "skipped": 0}
+    with _lidarr_lock, session_scope() as s:
+        if list_id is not None:
+            if not s.get(BestOfList, list_id):
+                raise NotFound(f"list {list_id} not found")
+            entries = list(s.exec(select(Entry).where(Entry.list_id == list_id,
+                                                      Entry.verdict == EntryStatus.kept)).all())
+        else:
+            entries = []
+            for i in dict.fromkeys(entry_ids or []):
+                e = s.get(Entry, i)
+                if not e:
+                    out["errors"].append({"entry_id": i, "rank": None, "error": "not found"})
+                elif e.verdict != EntryStatus.kept:
+                    out["errors"].append({"entry_id": i, "rank": e.rank,
+                                          "error": "only kept albums are sent to Lidarr"})
+                else:
+                    entries.append(e)
+        for e in sorted(entries, key=_entry_order):
+            r = _lidarr_record(s, e.id)
+            if r and r.status in (LidarrStatus.added, LidarrStatus.in_lidarr):
+                out["skipped"] += 1
+                continue
+            if r and r.status != LidarrStatus.error and list_id is not None and not retry:
+                out["skipped"] += 1
+                out["needs_attention"].append(_lidarr_summary(e, r))
+                continue
+            r = r or EntryLidarr(entry_id=e.id, status=LidarrStatus.error)
+            r.manual = False
+            try:
+                _lidarr_resolve(r, e)
+            except LidarrError as exc:
+                r.status, r.message = LidarrStatus.error, str(exc)
+            r.updated_at = utcnow()
+            s.add(r)
+            s.commit()  # keep each result even if a later one fails
+            summary = _lidarr_summary(e, r)
+            if r.status == LidarrStatus.error:
+                out["errors"].append({"entry_id": e.id, "rank": e.rank, "error": r.message})
+            elif r.status in (LidarrStatus.added, LidarrStatus.in_lidarr):
+                out[r.status.value].append(summary)
+            else:
+                out["needs_attention"].append(summary)
+    if not entries and list_id is not None:
+        out["hint"] = "no kept albums in this list yet"
+    return out
+
+
+def pick_lidarr_album(entry_id: int, mbid: str) -> dict[str, Any]:
+    """Send a kept entry to Lidarr as this MusicBrainz release group (a candidate's id)."""
+    mbid = mbid.strip()
+    if not mbid:
+        raise ServiceError("give the album's MusicBrainz id")
+    lid = lidarr.get_lidarr()
+    with _lidarr_lock, session_scope() as s:
+        e = s.get(Entry, entry_id)
+        if not e:
+            raise NotFound(f"entry {entry_id} not found")
+        if e.verdict != EntryStatus.kept:
+            raise ServiceError("only kept albums are sent to Lidarr; keep it first")
+        found = [a for a in _lidarr_call(lid.lookup, f"lidarr:{mbid}")
+                 if a.get("foreignAlbumId") == mbid]
+        if not found:
+            raise ServiceError(f"Lidarr can't find the MusicBrainz release group {mbid}")
+        r = _lidarr_record(s, e.id) or EntryLidarr(entry_id=e.id, status=LidarrStatus.error)
+        score = _lidarr_ranked(e, {mbid: found[0]})[0][0]
+        _lidarr_call(_lidarr_add, r, found[0], score)
+        r.manual, r.updated_at = True, utcnow()
+        s.add(r)
+        s.commit()
+        return _lidarr_summary(e, r)

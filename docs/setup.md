@@ -205,6 +205,20 @@ This applies to future matches; albums already matched keep their match.
 The token gives full access to your Plex server; like the other logins it's kept in the data
 folder and Claude's tools can't read it.
 
+### Lidarr (optional)
+
+Connect Lidarr if you want the albums you keep downloaded.
+
+1. Find the address Playlistr can reach Lidarr at, e.g. `http://192.168.1.10:8686` (the IP,
+   not `localhost`).
+2. Copy Lidarr's API key from **Settings → General → Security**.
+3. Open **Setup → Lidarr**, enter both and click **Connect**.
+
+**Check:** the page says **Connected to Lidarr \<version\>** and lists your root folders and
+profiles under **New albums**. New albums go to the first root folder with its default
+profiles until you pick others there. Lidarr starts searching for each album as soon as it's
+added; untick **Search** to only add them.
+
 ## 6. Set up the reverse proxy
 
 Proxy the **whole host** `PUBLIC_URL` to `http://<server-ip>:8081` (plain HTTP, the host port from

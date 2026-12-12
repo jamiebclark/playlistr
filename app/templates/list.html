@@ -30,6 +30,12 @@
     <input type="hidden" name="provider" value="{{ provider }}">
     <button class="primary" data-busy="Building playlist…">{% if lst.playlist_id %}Update{% else %}Build{% endif %} {{ provider_label }} playlist</button>
   </form>
+  {% if lidarr.connected %}
+  <form class="inline" method="post" action="/lists/{{ lst.id }}/lidarr">
+    <input type="hidden" name="provider" value="{{ provider }}">
+    <button data-busy="Sending to Lidarr…" title="Add every kept album not sent yet to Lidarr">Send kept to Lidarr</button>
+  </form>
+  {% endif %}
 </div>
 
 <form id="bulk" class="toolbar" method="post" action="/lists/{{ lst.id }}/status">
