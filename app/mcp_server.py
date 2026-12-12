@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import logging
 from typing import Any, Literal, TypedDict
+from urllib.parse import urlparse
 
 import anyio
 from fastmcp import FastMCP
@@ -98,6 +99,12 @@ def _auth():
     ]
     if missing:
         raise RuntimeError(f"MCP_AUTH=github needs: {', '.join(missing)}")
+    host = urlparse(settings.public_url).hostname or ""
+    if host == "example.com" or host.endswith(".example.com"):
+        raise RuntimeError(
+            f"PUBLIC_URL is still the placeholder {settings.public_url}; set it to the https URL "
+            "your reverse proxy serves the MCP port on."
+        )
     from fastmcp.server.auth.providers.github import GitHubProvider
 
     provider = GitHubProvider(

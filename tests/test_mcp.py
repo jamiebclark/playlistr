@@ -45,12 +45,21 @@ def test_github_auth_requires_settings(monkeypatch):
 
 def test_github_auth_builds(monkeypatch):
     monkeypatch.setattr(mcp_server, "settings", dataclasses.replace(
-        mcp_server.settings, mcp_auth="github", public_url="https://bestof.example.com",
+        mcp_server.settings, mcp_auth="github", public_url="https://playlistr.test",
         github_client_id="id", github_client_secret="secret", jwt_signing_key="k" * 40,
         allowed_github_users=["me"]))
     app = mcp_server.create_mcp().http_app(path="/mcp")
     paths = {getattr(r, "path", "") for r in app.routes}
     assert "/mcp" in paths and "/auth/callback" in paths
+
+
+def test_github_auth_rejects_placeholder_url(monkeypatch):
+    monkeypatch.setattr(mcp_server, "settings", dataclasses.replace(
+        mcp_server.settings, mcp_auth="github", public_url="https://bestof.example.com",
+        github_client_id="id", github_client_secret="secret", jwt_signing_key="k" * 40,
+        allowed_github_users=["me"]))
+    with pytest.raises(RuntimeError, match="placeholder"):
+        mcp_server.create_mcp()
 
 
 @pytest.mark.anyio
