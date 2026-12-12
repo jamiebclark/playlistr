@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Setup · Playlistr{% endblock %}
+{% block content %}
+<h1>Setup</h1>
+<p class="muted">The music services Playlistr can match albums on and build playlists in. Connect
+  any of them; each list can be matched and built on every connected service separately.</p>
+
+<table>
+  <thead><tr><th>Service</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for p in providers %}
+    <tr>
+      <td><strong>{{ p.label }}</strong>
+        {% if p.default %}<span class="badge b-matched" title="Used when a list or Claude doesn't name a service">default</span>{% endif %}</td>
+      <td>
+        {% if p.mode == "fake" %}Demo catalog
+        {% elif p.mode == "error" %}<span class="row-err">{{ p.error }}</span>
+        {% elif p.connected %}Connected{% if p.account %} · {{ p.account }}{% endif %}
+          {% if p.mode in ("file", "env") %}<span class="small muted">(from {{ "browser.json" if p.mode == "file" else "environment variables" }})</span>{% endif %}
+        {% else %}<span class="muted">Not connected</span>{% endif %}
+      </td>
+      <td><a href="/{{ p.key }}">{{ "Manage" if p.connected else "Connect" }}</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<p class="muted small">The default service is <code>DEFAULT_PROVIDER</code> if it's set, otherwise the
+  first connected one in this order.</p>
+{% endblock %}

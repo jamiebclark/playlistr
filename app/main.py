@@ -61,7 +61,7 @@ async def serve() -> None:
             log.info("%s: %s", p["label"], p.get("account") or p.get("file") or p.get("url"))
     if not any(p["connected"] for p in provs):
         log.warning("No music service is connected; connect one on the web UI "
-                    "(:%s/ytm, /spotify or /plex)", settings.ui_port)
+                    "(:%s/setup)", settings.ui_port)
     else:
         log.info("Default provider: %s", next(p["label"] for p in provs if p["default"]))
 

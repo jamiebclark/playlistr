@@ -150,8 +150,9 @@ domain and notes.
 **Overlap:** albums that appear on several lists (by their album on one service), optionally for
 one year.
 
-**YouTube Music**, **Spotify**, **Plex:** which account or server is connected, and where to
-connect, reconnect or disconnect.
+**Setup:** each music service, whether it's connected and which is the default. Each one's page
+is where to connect, reconnect or disconnect it; the Plex page also chooses which music
+libraries are searched.
 
 ## How playlists behave
 

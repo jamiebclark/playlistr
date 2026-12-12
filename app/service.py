@@ -1004,3 +1004,24 @@ def connect_plex(url: str, token: str) -> dict[str, Any]:
 def disconnect_plex() -> dict[str, Any]:
     _real("plex").disconnect()
     return plex_status()
+
+
+def plex_libraries() -> list[dict[str, Any]]:
+    """The server's music libraries, each with whether it's searched. Asks the server."""
+    from .plex import PlexError
+
+    try:
+        return _real("plex").libraries()
+    except PlexError as exc:
+        raise ServiceError(str(exc)) from exc
+
+
+def set_plex_libraries(titles: list[str]) -> dict[str, Any]:
+    """Search only these music libraries from the next match on."""
+    from .plex import PlexError
+
+    try:
+        _real("plex").set_libraries(titles)
+    except PlexError as exc:
+        raise ServiceError(str(exc)) from exc
+    return plex_status()

@@ -1,0 +1,14 @@
+<h2>Libraries</h2>
+{% if lib_err %}
+<p class="row-err">Couldn't list the libraries: {{ lib_err }}</p>
+{% elif libraries %}
+<p class="muted">Albums are matched only against the ticked music libraries. Changing this affects
+  future matches; albums already matched keep their match.</p>
+<form method="post" action="/plex/libraries">
+  {% for lib in libraries %}
+  <label style="display:block"><input type="checkbox" name="titles" value="{{ lib.title }}"
+    {% if lib.selected %}checked{% endif %}> {{ lib.title }}</label>
+  {% endfor %}
+  <p><button>Save</button></p>
+</form>
+{% endif %}

@@ -83,7 +83,7 @@ Optional settings (the defaults are fine):
 | `SPOTIFY_CLIENT_ID` | empty | You'd rather set the Spotify app's Client ID here than type it on the Spotify page |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:8080/spotify/callback` | See [Spotify](#spotify) below |
 | `PLEX_URL` / `PLEX_TOKEN` | empty | You'd rather configure Plex here than on the Plex page |
-| `PLEX_LIBRARIES` | all music libraries | Only some of your Plex music libraries should be searched (comma-separated names) |
+| `PLEX_LIBRARIES` | all music libraries | Default for which Plex music libraries are searched (comma-separated names). Choosing them on the Plex page overrides it |
 
 Leave `DATA_DIR`, `YTM_AUTH_FILE`, `FASTMCP_HOME`, `UI_PORT` and `MCP_PORT` alone: they're paths and
 ports *inside* the container.
@@ -130,7 +130,7 @@ an album removes it from every service's playlist.
 
 ### YouTube Music
 
-Open `http://<server-ip>:8080/ytm` (the **YouTube Music** link in the menu) and follow the steps
+Open `http://<server-ip>:8080/ytm` (**Setup → YouTube Music** in the menu) and follow the steps
 on the page:
 
 1. In a desktop browser, open [music.youtube.com](https://music.youtube.com) signed in to the
@@ -170,7 +170,7 @@ Spotify only lets registered apps edit playlists, so you create a (free, private
 4. To use other Spotify accounts than the app owner's, add them (up to five) under **User
    Management** in the app.
 
-Then open `http://<server-ip>:8080/spotify` (**Spotify** in the menu), paste the Client ID and
+Then open `http://<server-ip>:8080/spotify` (**Setup → Spotify**), paste the Client ID and
 click **Continue to Spotify**. Approve access. Spotify then sends your browser to
 `127.0.0.1`, which only loads if Playlistr runs on the computer you're using. Usually it won't
 load, and that's fine: copy the whole address from the address bar (it contains `?code=`), paste
@@ -192,11 +192,15 @@ check: albums that aren't there show as **not in library**.
    inside the container, so use the IP rather than `localhost`).
 2. Find your token: in Plex Web open any album → **⋯** → **Get Info** → **View XML**. The token is
    the `X-Plex-Token=` value at the end of the address of the page that opens.
-3. Open `http://<server-ip>:8080/plex` (**Plex** in the menu), enter both and click **Connect**.
+3. Open `http://<server-ip>:8080/plex` (**Setup → Plex**), enter both and click **Connect**.
 
 **Check:** the page says **Connected to \<server name\> (\<music libraries\>)**. Playlistr reads
 the album list once and refreshes it every five minutes, so an album you just added may take
 that long to match. Playlists appear in Plex and Plexamp under **Playlists**.
+
+If the server has several music libraries (say, one per person), all of them are searched.
+To match only against some, tick them under **Libraries** on the Plex page and click **Save**.
+This applies to future matches; albums already matched keep their match.
 
 The token gives full access to your Plex server; like the other logins it's kept in the data
 folder and Claude's tools can't read it.

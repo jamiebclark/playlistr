@@ -1,6 +1,7 @@
 """PlexProvider over a stub of the server calls (PlexServerAPI is a thin wrapper of plexapi)."""
 
 import itertools
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -14,27 +15,30 @@ class StubServer:
 
     machine_id = "mach1"
 
-    def __init__(self):
+    def __init__(self, sections=("Music",)):
+        self.sections = list(sections)
         self.library = []
         self.tracks = {}
         self.playlists = {}
         self._ids = itertools.count(100)
 
-    def add_album(self, artist, title, n=3, year=2025):
+    def add_album(self, artist, title, n=3, year=2025, section="Music"):
         key = str(next(self._ids))
         self.library.append({"id": key, "title": title, "artists": [{"name": artist}],
-                             "year": str(year), "type": "Album"})
+                             "year": str(year), "type": "Album", "section": section})
         self.tracks[key] = [str(next(self._ids)) for _ in range(n)]
         return key
 
     def name(self):
         return "Basement"
 
-    def music_sections(self):
-        return [SimpleNamespace(title="Music")]
+    def music_sections(self, only=None):
+        return [SimpleNamespace(title=t) for t in self.sections if not only or t.lower() in only]
 
-    def albums(self):
-        return [dict(a) for a in self.library]
+    def albums(self, only=None):
+        titles = {s.title for s in self.music_sections(only)}
+        return [{k: v for k, v in a.items() if k != "section"}
+                for a in self.library if a["section"] in titles]
 
     def album(self, album_id):
         a = next(a for a in self.library if a["id"] == album_id)
@@ -87,7 +91,7 @@ def test_connect_status_and_urls(server):
 
 def test_connect_needs_a_music_library(fake):
     srv = StubServer()
-    srv.music_sections = lambda: []
+    srv.sections = []
     with pytest.raises(PlexError, match="no music library"):
         PlexProvider().connect("http://plex", "tok", api=srv)
     with pytest.raises(PlexError, match="both"):
@@ -156,3 +160,56 @@ def test_albums_load_right_after_boot(server, monkeypatch):
     monkeypatch.setattr(plex.time, "monotonic", lambda: 10.0)
     server.add_album("Gojira", "Fortitude")
     assert [a["title"] for a in providers.get_provider("plex").search_albums("Gojira")] == ["Fortitude"]
+
+
+def test_choose_libraries(fake):
+    srv = StubServer(sections=("Music - Glenna", "Music - Jamie"))
+    srv.add_album("Gojira", "Fortitude", section="Music - Glenna")
+    srv.add_album("Gojira", "Magma", section="Music - Jamie")
+    prov = PlexProvider()
+    prov.connect("http://plex", "tok", api=srv)
+    providers.set_provider("plex", prov)
+    assert service.plex_status()["account"] == "Basement (Music - Glenna, Music - Jamie)"
+    assert service.plex_libraries() == [{"title": "Music - Glenna", "selected": True},
+                                        {"title": "Music - Jamie", "selected": True}]
+    assert {h["title"] for h in prov.search_albums("Gojira")} == {"Fortitude", "Magma"}
+
+    st = service.set_plex_libraries(["Music - Jamie"])
+    assert st["account"] == "Basement (Music - Jamie)"
+    assert [lib["selected"] for lib in service.plex_libraries()] == [False, True]
+    assert [h["title"] for h in prov.search_albums("Gojira")] == ["Magma"]  # cache was reset
+
+    with pytest.raises(service.ServiceError, match="at least one"):
+        service.set_plex_libraries([])
+    with pytest.raises(service.ServiceError, match="No music library called music - bob"):
+        service.set_plex_libraries(["Music - Bob"])
+
+    # Reconnecting to the same server keeps the choice; another server's libraries drop it.
+    prov.connect("http://plex", "tok", api=srv)
+    assert service.plex_status()["account"] == "Basement (Music - Jamie)"
+    prov.connect("http://other", "tok", api=StubServer(sections=("Tunes",)))
+    assert service.plex_status()["account"] == "Basement (Tunes)"
+    service.disconnect_plex()
+    assert plex.get_setting(plex.LIBRARIES_KEY) is None
+
+
+def test_plex_libraries_env_default(fake, monkeypatch):
+    monkeypatch.setattr(plex, "settings", replace(plex.settings, plex_libraries=["music - jamie"]))
+    prov = PlexProvider()
+    prov.connect("http://plex", "tok", api=StubServer(sections=("Music - Glenna", "Music - Jamie")))
+    providers.set_provider("plex", prov)
+    assert service.plex_status()["account"] == "Basement (Music - Jamie)"
+
+
+def test_setup_page_and_plex_libraries_form(server):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_ui_app
+
+    client = TestClient(create_ui_app())
+    page = client.get("/setup").text
+    assert "Basement (Music)" in page and 'href="/plex"' in page
+    assert 'href="/setup">Setup</a>' in client.get("/").text
+    assert 'name="titles" value="Music"' in client.get("/plex").text
+    r = client.post("/plex/libraries", data={"titles": ["Music"]}, follow_redirects=False)
+    assert r.status_code == 303 and "Searching" in r.headers["location"]
