@@ -2,6 +2,30 @@
 
 <!-- version list -->
 
+## v0.5.0 (2026-12-12)
+
+### Bug Fixes
+
+- **plex**: Load the album list right after the server boots
+  ([#1](https://github.com/jamiebclark/playlistr/pull/1),
+  [`d2cc6ca`](https://github.com/jamiebclark/playlistr/commit/d2cc6ca322fd162cd92f9f6f9b648a8fb026d716))
+
+### Documentation
+
+- Add setup, usage and troubleshooting guides
+  ([`2af6164`](https://github.com/jamiebclark/playlistr/commit/2af6164adadff096b9a708134131b954db4c1897))
+
+- Cover Spotify and Plex in setup, usage and troubleshooting
+  ([#1](https://github.com/jamiebclark/playlistr/pull/1),
+  [`d2cc6ca`](https://github.com/jamiebclark/playlistr/commit/d2cc6ca322fd162cd92f9f6f9b648a8fb026d716))
+
+### Features
+
+- Match and build playlists on Spotify and Plex as well as YouTube Music
+  ([#1](https://github.com/jamiebclark/playlistr/pull/1),
+  [`d2cc6ca`](https://github.com/jamiebclark/playlistr/commit/d2cc6ca322fd162cd92f9f6f9b648a8fb026d716))
+
+
 ## v0.4.0 (2026-12-12)
 
 ### Features
