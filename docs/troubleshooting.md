@@ -193,6 +193,12 @@ The URL must be reachable from inside the container: use the server's IP and por
 The server has no library of type Music, or `PLEX_LIBRARIES` names ones that don't exist (it
 compares names, ignoring case).
 
+### Albums are matched from the wrong Plex library
+
+Every music library on the server is searched until you choose. On the Plex page (**Setup →
+Plex**) tick only the libraries you want under **Libraries** and click **Save**. Albums matched
+before keep their match; pick another under **other matches** on the list page if one is wrong.
+
 ### An album I own shows as "not in library"
 
 The album list is refreshed every five minutes, so wait if you just added it. Otherwise the tags

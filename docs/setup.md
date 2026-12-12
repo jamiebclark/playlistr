@@ -83,7 +83,7 @@ Optional settings (the defaults are fine):
 | `SPOTIFY_CLIENT_ID` | empty | You'd rather set the Spotify app's Client ID here than type it on the Spotify page |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:8080/spotify/callback` | See [Spotify](#spotify) below |
 | `PLEX_URL` / `PLEX_TOKEN` | empty | You'd rather configure Plex here than on the Plex page |
-| `PLEX_LIBRARIES` | all music libraries | Only some of your Plex music libraries should be searched (comma-separated names) |
+| `PLEX_LIBRARIES` | all music libraries | Default for which Plex music libraries are searched (comma-separated names). Choosing them on the Plex page overrides it |
 
 Leave `DATA_DIR`, `YTM_AUTH_FILE`, `FASTMCP_HOME`, `UI_PORT` and `MCP_PORT` alone: they're paths and
 ports *inside* the container.
@@ -197,6 +197,10 @@ check: albums that aren't there show as **not in library**.
 **Check:** the page says **Connected to \<server name\> (\<music libraries\>)**. Playlistr reads
 the album list once and refreshes it every five minutes, so an album you just added may take
 that long to match. Playlists appear in Plex and Plexamp under **Playlists**.
+
+If the server has several music libraries (say, one per person), all of them are searched.
+To match only against some, tick them under **Libraries** on the Plex page and click **Save**.
+This applies to future matches; albums already matched keep their match.
 
 The token gives full access to your Plex server; like the other logins it's kept in the data
 folder and Claude's tools can't read it.

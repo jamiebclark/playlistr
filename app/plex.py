@@ -25,6 +25,7 @@ from .matching import normalize
 
 AUTH_KEY = "plex_auth"  # {url, token}
 ACCOUNT_KEY = "plex_account"
+LIBRARIES_KEY = "plex_libraries"  # lower-case titles of the libraries to search, as a JSON list
 ALBUM_CACHE_SECONDS = 300
 
 
@@ -68,15 +69,16 @@ class PlexServerAPI:
     def name(self) -> str:
         return self.server.friendlyName
 
-    def music_sections(self) -> list[Any]:
+    def music_sections(self, only: list[str] | None = None) -> list[Any]:
+        """The server's music libraries; `only` (lower-case titles) narrows them."""
         sections = [s for s in self._call(self.server.library.sections) if s.type == "artist"]
-        if settings.plex_libraries:
-            sections = [s for s in sections if s.title.lower() in settings.plex_libraries]
+        if only:
+            sections = [s for s in sections if s.title.lower() in only]
         return sections
 
-    def albums(self) -> list[dict[str, Any]]:
+    def albums(self, only: list[str] | None = None) -> list[dict[str, Any]]:
         out = []
-        for section in self.music_sections():
+        for section in self.music_sections(only):
             for a in self._call(section.albums):
                 out.append({
                     "id": str(a.ratingKey), "title": a.title,
@@ -161,11 +163,15 @@ class PlexProvider:
         if not url or not token:
             raise PlexError("Enter both the server URL and the token.")
         api = api or PlexServerAPI(url, token)
-        sections = api.music_sections()
+        if not api.music_sections():
+            raise PlexError("That server has no music library.")
+        # A library choice made for another server doesn't carry over.
+        if (saved := self._saved_libraries()) and not api.music_sections(saved):
+            delete_setting(LIBRARIES_KEY)
+        sections = api.music_sections(self.selected_libraries())
         if not sections:
-            raise PlexError("That server has no music library"
-                            + (" matching PLEX_LIBRARIES." if settings.plex_libraries else "."))
-        account = f"{api.name()} ({', '.join(s.title for s in sections)})"
+            raise PlexError("That server has no music library matching PLEX_LIBRARIES.")
+        account = self._describe(api, sections)
         set_setting(AUTH_KEY, json.dumps({"url": url, "token": token}))
         set_setting(ACCOUNT_KEY, account)
         with self._lock:
@@ -175,8 +181,44 @@ class PlexProvider:
     def disconnect(self) -> None:
         delete_setting(AUTH_KEY)
         delete_setting(ACCOUNT_KEY)
+        delete_setting(LIBRARIES_KEY)
         with self._lock:
             self._api, self._albums_at = None, None
+
+    @staticmethod
+    def _describe(api: Any, sections: list[Any]) -> str:
+        return f"{api.name()} ({', '.join(s.title for s in sections)})"
+
+    @staticmethod
+    def _saved_libraries() -> list[str] | None:
+        saved = get_setting(LIBRARIES_KEY)
+        return json.loads(saved.value) if saved else None
+
+    def selected_libraries(self) -> list[str] | None:
+        """Libraries to search (lower-case titles): chosen in the UI, else PLEX_LIBRARIES,
+        else None for all of them."""
+        return self._saved_libraries() or settings.plex_libraries or None
+
+    def libraries(self) -> list[dict[str, Any]]:
+        """Every music library on the server and whether it's searched."""
+        chosen = self.selected_libraries()
+        return [{"title": s.title, "selected": not chosen or s.title.lower() in chosen}
+                for s in self.api().music_sections()]
+
+    def set_libraries(self, titles: list[str]) -> str:
+        api = self.api()
+        wanted = {t.strip().lower() for t in titles if t.strip()}
+        if not wanted:
+            raise PlexError("Pick at least one library.")
+        known = {s.title.lower() for s in api.music_sections()}
+        if unknown := wanted - known:
+            raise PlexError(f"No music library called {', '.join(sorted(unknown))} on this server.")
+        set_setting(LIBRARIES_KEY, json.dumps(sorted(wanted)))
+        account = self._describe(api, api.music_sections(sorted(wanted)))
+        set_setting(ACCOUNT_KEY, account)
+        with self._lock:
+            self._albums_at = None  # search the new set from the next match on
+        return account
 
     def api(self) -> Any:
         with self._lock:
@@ -191,7 +233,7 @@ class PlexProvider:
         api = self.api()
         with self._lock:
             if self._albums_at is None or time.monotonic() - self._albums_at > ALBUM_CACHE_SECONDS:
-                self._albums = api.albums()
+                self._albums = api.albums(self.selected_libraries())
                 self._albums_at = time.monotonic()
             return self._albums
 

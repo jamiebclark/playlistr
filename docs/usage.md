@@ -151,7 +151,8 @@ domain and notes.
 one year.
 
 **Setup:** each music service, whether it's connected and which is the default. Each one's page
-is where to connect, reconnect or disconnect it.
+is where to connect, reconnect or disconnect it; the Plex page also chooses which music
+libraries are searched.
 
 ## How playlists behave
 

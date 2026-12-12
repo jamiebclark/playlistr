@@ -330,9 +330,25 @@ def spotify_disconnect():
 
 @router.get("/plex", response_class=HTMLResponse)
 def plex_page(request: Request, msg: str | None = None, err: str | None = None):
+    status = service.plex_status()
+    libraries, lib_err = [], None
+    if status["mode"] in ("saved", "env"):
+        try:
+            libraries = service.plex_libraries()
+        except ServiceError as exc:
+            lib_err = str(exc)
     return templates.TemplateResponse(request, "plex.html", {
-        "status": service.plex_status(), "msg": msg, "err": err,
+        "status": status, "libraries": libraries, "lib_err": lib_err, "msg": msg, "err": err,
     })
+
+
+@router.post("/plex/libraries")
+def plex_libraries(titles: list[str] = Form([])):
+    try:
+        status = service.set_plex_libraries(titles)
+    except ServiceError as exc:
+        return _redirect("/plex", err=str(exc))
+    return _redirect("/plex", msg=f"Searching {status['account']}.")
 
 
 @router.post("/plex/connect")
