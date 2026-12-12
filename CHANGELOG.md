@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.7.0 (2026-12-12)
+
+### Features
+
+- **lidarr**: Send kept albums to Lidarr ([#3](https://github.com/jamiebclark/playlistr/pull/3),
+  [`4538e1b`](https://github.com/jamiebclark/playlistr/commit/4538e1b5838fdd1e761097a5a870445ec6f2b69b))
+
+
 ## v0.6.0 (2026-12-12)
 
 ### Features
