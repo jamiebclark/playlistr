@@ -1,0 +1,23 @@
+# CHANGELOG
+
+<!-- version list -->
+
+## v0.1.1 (2026-12-12)
+
+### Bug Fixes
+
+- **db**: Fail with a clear message when the data dir isn't writable
+  ([`4e1a23b`](https://github.com/jamiebclark/playlistr/commit/4e1a23b3ccc2e35bdd47950571273aaabda65ba8))
+
+### Continuous Integration
+
+- Make commit-message checker executable and call it via sh
+  ([`0405b30`](https://github.com/jamiebclark/playlistr/commit/0405b30bcf4d87a8095defce3e732d6d57f774f9))
+
+- Release with python-semantic-release and enforce conventional commits
+  ([`18c39a3`](https://github.com/jamiebclark/playlistr/commit/18c39a306115a21728bea750273a34cb71f07e85))
+
+
+## v0.1.0 (2026-12-12)
+
+- Initial Release
