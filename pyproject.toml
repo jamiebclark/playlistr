@@ -38,7 +38,8 @@ tag_format = "v{version}"
 allow_zero_version = true
 major_on_zero = false
 commit_message = "chore(release): {version}"
-build_command = ""
+# Keep uv.lock's copy of the version in step, so the release commit includes it.
+build_command = "python -m pip install -q uv && uv lock --upgrade-package playlistr && git add uv.lock"
 
 [tool.semantic_release.branches.main]
 match = "main"
