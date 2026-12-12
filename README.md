@@ -65,6 +65,13 @@ still works.)
 
 Then restart the container. `GET /api/health` reports whether the file was found.
 
+**Check it works** (creates a temporary private playlist, runs match → build → late add →
+ignore → rematch on it, then deletes it):
+
+```sh
+docker exec -it playlistr python scripts/ytm_smoke.py /data/browser.json
+```
+
 ### GitHub OAuth App
 
 GitHub → Settings → Developer settings → OAuth Apps → New OAuth App:

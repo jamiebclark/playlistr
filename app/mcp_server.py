@@ -200,7 +200,9 @@ def create_mcp() -> FastMCP:
         """Point an entry at a different YouTube Music album.
 
         browse_id: a candidate's browse_id (MPREb_...), used as-is and marked a manual match.
-        query: a new search, e.g. a corrected spelling; scored like match_list.
+        query: a different search string when YTM's search missed it. Results are still scored
+            against the entry's artist/album, so if those are misspelled, fix them with
+            update_entry and re-run match_list instead.
         If the old album was in the playlist it's swapped in place.
         """
         return await _call(service.rematch_entry, entry_id, browse_id=browse_id, query=query)
