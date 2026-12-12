@@ -2,7 +2,7 @@
 {% block content %}
 <h1>Lists</h1>
 {% if providers and not (providers|selectattr("connected")|list) %}
-<p class="flash err">No music service is connected yet: connect <a href="/ytm">YouTube Music</a>, <a href="/spotify">Spotify</a> or <a href="/plex">Plex</a>.</p>
+<p class="flash err">No music service is connected yet: connect one on the <a href="/setup">Setup</a> page.</p>
 {% endif %}
 <form class="toolbar" method="get" action="/">
   <select name="source">
@@ -18,10 +18,16 @@
 </form>
 
 {% if lists %}
+{% set ns = namespace(used=[]) %}
+{% for l in lists %}{% for st in statuses %}{% if l.counts.get(st) and st not in ns.used %}{% set ns.used = ns.used + [st] %}{% endif %}{% endfor %}{% endfor %}
+{% set default = providers|selectattr("default")|first %}
+{% if default and (providers|selectattr("connected")|list|length) > 1 %}
+<p class="small muted">Counts are for {{ default.label }}; open a list for the other services.</p>
+{% endif %}
 <table>
   <thead>
     <tr><th>Year</th><th>Source</th><th>Title</th><th class="num">Entries</th>
-        {% for st in statuses %}<th class="num">{{ st.replace('_', ' ') }}</th>{% endfor %}
+        {% for st in statuses if st in ns.used %}<th class="num">{{ st.replace('_', ' ') }}</th>{% endfor %}
         <th>Playlists</th></tr>
   </thead>
   <tbody>
@@ -31,7 +37,7 @@
       <td>{{ l.source }}</td>
       <td><a href="/lists/{{ l.id }}">{{ l.title }}</a></td>
       <td class="num">{{ l.entry_count }}</td>
-      {% for st in statuses %}<td class="num">{{ l.counts.get(st, "") }}</td>{% endfor %}
+      {% for st in statuses if st in ns.used %}<td class="num">{{ l.counts.get(st, "") }}</td>{% endfor %}
       <td>{% for pl in l.playlists %}{% if pl.url %}<a href="{{ pl.url }}" target="_blank" rel="noopener">{{ pl.label }} ↗</a>{% else %}{{ pl.label }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
     </tr>
   {% endfor %}

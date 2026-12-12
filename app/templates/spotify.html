@@ -14,7 +14,7 @@
   <button>Disconnect</button>
   <span class="muted">Forgets the saved login. Playlists already made stay in Spotify.</span>
 </form>
-<h2>Reconnect</h2>
+<details class="reconnect"><summary>Reconnect (another account, or the login stopped working)</summary>
 {% else %}
 <p><strong>Not connected.</strong> Matching and playlists on Spotify need a login.</p>
 <h2>Connect</h2>
@@ -44,5 +44,6 @@
 </form>
 <p class="muted">The login is saved in Playlistr's database, so treat backups of the data folder
   like a password. Claude's tools can't read it.</p>
+{% if status.mode == "saved" %}</details>{% endif %}
 {% endif %}
 {% endblock %}

@@ -20,7 +20,8 @@
 {% endif %}
 
 {% if status.mode != "fake" %}
-<h2>{{ "Reconnect" if status.mode == "saved" else "Connect" }}</h2>
+{% if status.mode == "saved" %}<details class="reconnect"><summary>Reconnect (another account, or the login stopped working)</summary>
+{% else %}<h2>Connect</h2>{% endif %}
 <ol>
   <li>In a desktop browser, open <a href="https://music.youtube.com" target="_blank" rel="noopener">music.youtube.com</a>
     signed in to the account your playlists should go to.</li>
@@ -42,5 +43,6 @@
 <p class="muted">The login is saved in Playlistr's database and acts as your YouTube session, so treat
   backups of the data folder like a password. It lasts until you sign out of YouTube in that browser.
   Claude's tools can't read it.</p>
+{% if status.mode == "saved" %}</details>{% endif %}
 {% endif %}
 {% endblock %}

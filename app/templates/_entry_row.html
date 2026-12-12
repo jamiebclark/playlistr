@@ -23,8 +23,19 @@
     {% if l and l.status in ("added", "in_lidarr") %}
       <div class="small muted">{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}</div>
     {% elif l %}
-      <details class="small" {% if l.status == "needs_review" %}open{% endif %}>
-        <summary>Lidarr: {% if l.status == "needs_review" %}pick album{% elif l.status == "not_found" %}not on MusicBrainz{% else %}failed{% endif %}</summary>
+      <div class="small lidarr-{{ l.status }}">Lidarr: {% if l.status == "needs_review" %}pick album{% elif l.status == "not_found" %}not on MusicBrainz{% else %}failed{% endif %}</div>
+    {% endif %}
+  </td>
+  <td class="num">{{ "%.0f"|format(e.match_score) if e.match_score is not none else "" }}</td>
+  <td>
+    {% if e.match %}
+      {% if e.status in ("needs_review", "no_match") %}<span class="small muted">best guess:</span>{% endif %}
+      {% if e.match.url %}<a href="{{ e.match.url }}" target="_blank" rel="noopener">{{ e.match.title }}</a>{% else %}{{ e.match.title }}{% endif %}<br>
+      <span class="muted">{{ e.match.artist }}{% if e.match.year %} · {{ e.match.year }}{% endif %}{% if e.match.type %} · {{ e.match.type }}{% endif %}</span>
+    {% else %}<span class="muted">—</span>{% endif %}
+    {% if l and l.status not in ("added", "in_lidarr") %}
+      <details {% if l.status == "needs_review" %}open{% endif %}>
+        <summary>Lidarr album</summary>
         {% if l.message %}<div class="row-err">{{ l.message }}</div>{% endif %}
         <ul class="cands">
           {% for c in l.candidates or [] %}
@@ -43,14 +54,6 @@
         <button hx-post="/entries/{{ e.id }}/lidarr" style="margin-top:4px">Look up again</button>
       </details>
     {% endif %}
-  </td>
-  <td class="num">{{ "%.0f"|format(e.match_score) if e.match_score is not none else "" }}</td>
-  <td>
-    {% if e.match %}
-      {% if e.status in ("needs_review", "no_match") %}<span class="small muted">best guess:</span>{% endif %}
-      {% if e.match.url %}<a href="{{ e.match.url }}" target="_blank" rel="noopener">{{ e.match.title }}</a>{% else %}{{ e.match.title }}{% endif %}<br>
-      <span class="muted">{{ e.match.artist }}{% if e.match.year %} · {{ e.match.year }}{% endif %}{% if e.match.type %} · {{ e.match.type }}{% endif %}</span>
-    {% else %}<span class="muted">—</span>{% endif %}
     {% if e.candidates or e.status in ("needs_review", "no_match") %}
     <details {% if e.status in ("needs_review", "no_match") %}open{% endif %}>
       <summary>other matches</summary>
@@ -84,7 +87,8 @@
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "kept"}'>Keep</button>
       {% endif %}
       {% if e.status == "kept" or e.status == "ignored" %}
-        {% if e.match %}<button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "matched"}'>Undo</button>{% endif %}
+        {% if e.match %}<button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "matched"}'
+          title="Back to just matched{{ '; it goes back into the playlist on the next update' if e.status == 'ignored' else '' }}">{{ "Un-keep" if e.status == "kept" else "Un-ignore" }}</button>{% endif %}
       {% endif %}
       {% if e.status != "ignored" %}
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "ignored"}'>Ignore</button>

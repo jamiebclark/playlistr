@@ -36,6 +36,19 @@ def _summary(result: dict[str, Any], verb: str) -> tuple[str | None, str | None]
     return verb, err
 
 
+# Service hints name the MCP tools; on a page, name the button instead.
+_UI_WORDS = {
+    "run build_playlist to add it": "Update the playlist to add it",
+    "call rematch_entry if it's the wrong album": "pick another under other matches if it's wrong",
+}
+
+
+def _for_people(text: str | None) -> str | None:
+    for tool, words in _UI_WORDS.items():
+        text = text.replace(tool, words) if text else text
+    return text[:1].upper() + text[1:] if text else text
+
+
 def _opt_int(value: str | None) -> int | None:
     value = (value or "").strip()
     if not value:
@@ -113,9 +126,22 @@ def match(list_id: int, rematch_all: str = Form(""), provider: str = Form("")):
         r = service.match_list(list_id, rematch_all=bool(rematch_all), provider=provider or None)
     except (ServiceError, ProviderError) as exc:
         return _redirect_list(list_id, provider, err=str(exc))
-    msg, err = _summary(r, f"Matched {r['matched_now']}; "
-                           f"{len(r['needs_attention'])} need attention")
+    msg, err = _summary(r, _match_message(r))
     return _redirect_list(list_id, provider, msg=msg, err=err)
+
+
+def _match_message(r: dict[str, Any]) -> str:
+    """e.g. "Searched 6: 4 matched, 1 to review, 1 not found"."""
+    if not r["matched_now"]:
+        return "Nothing was waiting to be matched"
+    counts = r["counts"]
+    parts = [f"{counts.get('matched', 0) + counts.get('kept', 0)} matched"]
+    if counts.get("needs_review"):
+        parts.append(f"{counts['needs_review']} to review")
+    if counts.get("no_match"):
+        parts.append(f"{counts['no_match']} "
+                     + ("not in library" if r.get("provider") == "plex" else "not found"))
+    return f"Searched {r['matched_now']}: " + ", ".join(parts)
 
 
 @router.post("/lists/{list_id}/build")
@@ -141,7 +167,8 @@ def send_to_lidarr(list_id: int, retry: str = Form(""), provider: str = Form("")
     if r["in_lidarr"]:
         parts.append(f"{len(r['in_lidarr'])} already there")
     if r["needs_attention"]:
-        parts.append(f"{len(r['needs_attention'])} need a choice (see the Lidarr line under each)")
+        n = len(r["needs_attention"])
+        parts.append(f"{n} need{'s' if n == 1 else ''} a choice (see “Lidarr album” in the row)")
     if r["skipped"] and not r["needs_attention"]:
         parts.append(f"{r['skipped']} sent before")
     err = "; ".join(f"#{e['rank']}: {e['error']}" for e in r["errors"]) or None
@@ -206,7 +233,7 @@ def _entry_action(request: Request, entry_id: int, provider: str, fn, *args,
         out = fn(*args, provider=provider, **kwargs)
     except (ServiceError, ProviderError) as exc:
         return _row(request, service.get_entry(entry_id, provider=provider), error=str(exc))
-    message = out.get("warning") or out.get("hint")
+    message = _for_people(out.get("warning") or out.get("hint"))
     if out.get("tracks_removed"):
         message = f"Removed {out['tracks_removed']} tracks from playlists"
     return _row(request, service.get_entry(entry_id, provider=provider), message=message)

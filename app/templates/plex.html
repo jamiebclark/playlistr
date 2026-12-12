@@ -16,7 +16,7 @@
   <span class="muted">Forgets the saved server, token and library choice (PLEX_URL/PLEX_TOKEN, if set, are used again).</span>
 </form>
 {% include "_plex_libraries.html" %}
-<h2>Reconnect</h2>
+<details class="reconnect"><summary>Reconnect (another server, or a new token)</summary>
 {% elif status.mode == "env" %}
 <p>Using <code>PLEX_URL</code> / <code>PLEX_TOKEN</code> ({{ status.url }}). A server connected below is used instead.</p>
 {% include "_plex_libraries.html" %}
@@ -39,5 +39,6 @@
   <p><button class="primary" data-busy="Checking with Plex…">Connect</button></p>
 </form>
 <p class="muted">The token is saved in Playlistr's database; treat backups of the data folder like a password.</p>
+{% if status.mode == "saved" %}</details>{% endif %}
 {% endif %}
 {% endblock %}
