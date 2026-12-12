@@ -19,13 +19,14 @@ from fastmcp.utilities.authorization import AuthContext
 
 from . import service
 from .config import settings
+from .errors import ProviderError
 from .service import ServiceError
-from .ytm import YTMError
 
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
-Playlistr turns year-end "best of" album lists into YouTube Music playlists for previewing.
+Playlistr turns year-end "best of" album lists into playlists for previewing, on YouTube Music,
+Spotify and/or Plex (the user's own library). Each of those is a "provider".
 
 Typical flow when the user pastes a list URL:
 1. Read the article yourself and extract every album as {rank, artist, album, year?}.
@@ -33,15 +34,21 @@ Typical flow when the user pastes a list URL:
 2. find_lists(source=...) first if you're not sure it was already imported (URLs are unique).
 3. create_list(...) with all entries (or create with some and add_entries for the rest).
 4. match_list(list_id). Show the user the needs_attention entries with their candidates;
-   fix them with rematch_entry (a candidate's browse_id, or a better query) or
+   fix them with rematch_entry (a candidate's id, or a better query) or
    set_entry_status(..., "ignored") to skip, or set_entry_status(..., "matched") to accept
    a needs_review guess as-is.
 5. build_playlist(list_id) and give the user the playlist URL. Run it again after any
    later accepts; it only adds what's missing and puts albums in rank position.
 6. While listening, the user says things like "ignore #14, keep #3": look up entry ids
    by rank in get_list, then set_entry_status (set_entries_status for several at once).
-   Ignoring removes the album from the playlist.
+   Ignoring removes the album from every provider's playlist.
 Entry ids are not ranks; always map rank -> id via get_list/match_list output.
+
+Providers: tools that search or build take `provider` ("ytm", "spotify", "plex"); leave it out
+to use the default (list_providers shows which are connected and the default). Matches and
+playlists are separate per provider: matching on Spotify doesn't touch the YouTube Music match.
+"kept" and "ignored" are the user's verdict on the album and apply to every provider.
+On Plex, no_match means the album isn't in the user's library.
 """
 
 
@@ -55,7 +62,7 @@ class EntryIn(TypedDict, total=False):
 async def _call(fn, *args: Any, **kwargs: Any) -> Any:
     try:
         return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
-    except (ServiceError, YTMError) as exc:
+    except (ServiceError, ProviderError) as exc:
         raise ToolError(str(exc)) from exc
 
 
@@ -84,7 +91,7 @@ def _auth():
     if settings.mcp_auth == "none":
         log.warning(
             "!!! MCP_AUTH=none: the MCP endpoint has NO authentication and can edit your "
-            "YouTube Music account. Only use this for local testing, never behind a public proxy."
+            "music service accounts. Only use this for local testing, never behind a public proxy."
         )
         return None, []
     if settings.mcp_auth != "github":
@@ -122,22 +129,30 @@ def create_mcp() -> FastMCP:
     mcp = FastMCP("Playlistr", instructions=INSTRUCTIONS, auth=auth, middleware=middleware)
 
     @mcp.tool
+    async def list_providers() -> list[dict[str, Any]]:
+        """The music services (ytm, spotify, plex): whether each is connected, its account,
+        and which one is the default when a tool's `provider` is left out."""
+        return await _call(service.list_providers)
+
+    @mcp.tool
     async def list_sources() -> list[dict[str, Any]]:
         """Every source (site) with its lists, years, entry counts by status, and kept_rate
         (kept / (kept + ignored)): how often that site surfaced albums the user liked."""
         return await _call(service.list_sources)
 
     @mcp.tool
-    async def find_lists(source: str | None = None, year: int | None = None) -> list[dict[str, Any]]:
-        """Summaries of imported lists (id, title, source, year, url, status counts, playlist URL).
-        Filter by source name (case-insensitive) and/or year."""
-        return await _call(service.find_lists, source=source, year=year)
+    async def find_lists(source: str | None = None, year: int | None = None,
+                         provider: str | None = None) -> list[dict[str, Any]]:
+        """Summaries of imported lists (id, title, source, year, url, status counts on
+        `provider`, and every provider's playlist URL). Filter by source name
+        (case-insensitive) and/or year."""
+        return await _call(service.find_lists, source=source, year=year, provider=provider)
 
     @mcp.tool
-    async def get_list(list_id: int) -> dict[str, Any]:
+    async def get_list(list_id: int, provider: str | None = None) -> dict[str, Any]:
         """A list with all its entries in rank order: id, rank, artist, album, status,
-        match_score, the matched YouTube Music album, candidates, in_playlist."""
-        return _compact(await _call(service.get_list, list_id))
+        verdict, match_score, the matched album on `provider`, candidates, in_playlist."""
+        return _compact(await _call(service.get_list, list_id, provider=provider))
 
     @mcp.tool
     async def create_list(
@@ -168,77 +183,90 @@ def create_mcp() -> FastMCP:
         return _compact(await _call(service.add_entries, list_id, list(entries)))
 
     @mcp.tool
-    async def match_list(list_id: int, rematch_all: bool = False) -> dict[str, Any]:
-        """Search YouTube Music for each pending entry and score the results.
+    async def match_list(list_id: int, rematch_all: bool = False,
+                         provider: str | None = None) -> dict[str, Any]:
+        """Search the provider for each pending entry and score the results.
 
         Status after matching: matched (confident), needs_review (plausible, check the
         candidates), or no_match. needs_review/no_match entries include up to 5 candidates
-        {score, browse_id, title, artist, year, type}. `errors` lists per-entry failures
+        {score, id, title, artist, year, type, url}. `errors` lists per-entry failures
         (those stay pending; just call again). rematch_all re-searches every entry that
-        isn't manual, kept, ignored or already in the playlist. Takes ~1s per entry.
+        isn't manual, kept, ignored or already in the playlist. Ignored entries are skipped.
+        Takes ~1s per entry.
         """
-        report = await _call(service.match_list, list_id, rematch_all=rematch_all)
+        report = await _call(service.match_list, list_id, rematch_all=rematch_all,
+                             provider=provider)
         return _compact(report)
 
     @mcp.tool
-    async def build_playlist(list_id: int, title: str | None = None) -> dict[str, Any]:
-        """Create the list's private YouTube Music playlist if needed, then add every
-        matched/kept album not yet in it, each placed in rank order. Safe to re-run:
-        it only adds what's missing. Returns the playlist URL, counts and per-entry errors.
-        title overrides the default "<source> – <list title>" (first build only)."""
-        return await _call(service.build_playlist, list_id, title=title)
+    async def build_playlist(list_id: int, title: str | None = None,
+                             provider: str | None = None) -> dict[str, Any]:
+        """Add every matched/kept album not yet in the list's playlist on `provider`, each
+        placed in rank order; the playlist (private unless configured otherwise) is created
+        with the first album. Safe to re-run: it only adds what's missing. Returns the
+        playlist URL, counts and per-entry errors. title overrides the default
+        "<source> – <list title>" (first build only)."""
+        return await _call(service.build_playlist, list_id, title=title, provider=provider)
 
     @mcp.tool
     async def set_entry_status(
-        entry_id: int, status: Literal["ignored", "kept", "matched"], note: str | None = None
+        entry_id: int, status: Literal["ignored", "kept", "matched"], note: str | None = None,
+        provider: str | None = None,
     ) -> dict[str, Any]:
         """Record the user's verdict on an entry (by entry id, not rank).
 
-        ignored: not interested; removes its tracks from the playlist.
-        kept: the user liked it (a future Lidarr download candidate).
-        matched: accept a needs_review guess as correct, or un-ignore. Run build_playlist
-            afterwards to add it.
+        ignored: not interested; removes its tracks from every provider's playlist.
+        kept: the user liked it (a future Lidarr download candidate). Needs a confirmed
+            match on `provider`.
+        matched: accept the needs_review guess on `provider` as correct, or un-ignore /
+            un-keep. Run build_playlist afterwards to add it.
         """
-        return await _call(service.set_entry_status, entry_id, status, note=note)
+        return await _call(service.set_entry_status, entry_id, status, note=note,
+                           provider=provider)
 
     @mcp.tool
     async def set_entries_status(
         entry_ids: list[int], status: Literal["ignored", "kept", "matched"],
-        note: str | None = None,
+        note: str | None = None, provider: str | None = None,
     ) -> dict[str, Any]:
         """set_entry_status for many entries in one call ("keep all of these", "keep every
         album rated 4.5+", "ignore everything except #3"). Pick the entry ids yourself from
         get_list. An entry that fails (e.g. kept without a match) is listed in `errors` and
         doesn't stop the others.
         """
-        return await _call(service.set_statuses, entry_ids, status, note=note)
+        return await _call(service.set_statuses, entry_ids, status, note=note,
+                           provider=provider)
 
     @mcp.tool
     async def rematch_entry(
-        entry_id: int, browse_id: str | None = None, query: str | None = None
+        entry_id: int, album_id: str | None = None, query: str | None = None,
+        provider: str | None = None,
     ) -> dict[str, Any]:
-        """Point an entry at a different YouTube Music album.
+        """Point an entry at a different album on `provider`.
 
-        browse_id: a candidate's browse_id (MPREb_...), used as-is and marked a manual match.
-        query: a different search string when YTM's search missed it. Results are still scored
+        album_id: a candidate's id, used as-is and marked a manual match.
+        query: a different search string when the search missed it. Results are still scored
             against the entry's artist/album, so if those are misspelled, fix them with
             update_entry and re-run match_list instead.
         If the old album was in the playlist it's swapped in place.
         """
-        return await _call(service.rematch_entry, entry_id, browse_id=browse_id, query=query)
+        return await _call(service.rematch_entry, entry_id, album_id=album_id, query=query,
+                           provider=provider)
 
     @mcp.tool
     async def update_entry(
         entry_id: int, artist: str | None = None, album: str | None = None, rank: int | None = None
     ) -> dict[str, Any]:
-        """Fix an extraction mistake. Changing artist/album resets a not-yet-in-playlist entry
-        to pending (run match_list again); for one already in the playlist use rematch_entry."""
+        """Fix an extraction mistake. Changing artist/album resets its matches that aren't in
+        a playlist to pending (run match_list again); for one already in a playlist use
+        rematch_entry."""
         return await _call(service.update_entry, entry_id, artist=artist, album=album, rank=rank)
 
     @mcp.tool
-    async def overlap(year: int | None = None, min_lists: int = 2) -> list[dict[str, Any]]:
-        """Albums (confirmed matches) appearing on at least min_lists lists, most-listed first,
-        with each list's source, rank and the user's status for it."""
-        return await _call(service.overlap, year=year, min_lists=min_lists)
+    async def overlap(year: int | None = None, min_lists: int = 2,
+                      provider: str | None = None) -> list[dict[str, Any]]:
+        """Albums (confirmed matches on `provider`) appearing on at least min_lists lists,
+        most-listed first, with each list's source, rank and the user's status for it."""
+        return await _call(service.overlap, year=year, min_lists=min_lists, provider=provider)
 
     return mcp

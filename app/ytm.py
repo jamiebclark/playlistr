@@ -14,10 +14,11 @@ from typing import Any, Protocol
 
 from .config import settings
 from .db import get_setting
+from .errors import ProviderError
 
 
-class YTMError(RuntimeError):
-    pass
+class YTMError(ProviderError):
+    service = "YouTube Music"
 
 
 class YTMClient(Protocol):

@@ -4,6 +4,9 @@
 <h1>Overlap</h1>
 <p class="muted">Albums that show up on several lists (confirmed matches only).</p>
 <form class="toolbar" method="get" action="/overlap">
+  <select name="provider">
+    {% for p in providers %}<option value="{{ p.key }}" {% if p.key == provider %}selected{% endif %}>{{ p.label }}</option>{% endfor %}
+  </select>
   <label>Year <input name="year" value="{{ year or '' }}" size="6"></label>
   <label>On at least <input name="min_lists" value="{{ min_lists }}" size="2"> lists</label>
   <button>Filter</button>
@@ -16,9 +19,9 @@
     <tr>
       <td class="num">{{ g.lists|length }}</td>
       <td><strong>{{ g.artist }}</strong><br>
-        <a href="https://music.youtube.com/browse/{{ g.browse_id }}" target="_blank" rel="noopener">{{ g.album }}</a></td>
+        {% if g.url %}<a href="{{ g.url }}" target="_blank" rel="noopener">{{ g.album }}</a>{% else %}{{ g.album }}{% endif %}</td>
       <td>{% for l in g.lists %}
-        <a href="/lists/{{ l.list_id }}">{{ l.source }}{% if l.rank %} #{{ l.rank }}{% endif %}</a>
+        <a href="/lists/{{ l.list_id }}?provider={{ provider }}">{{ l.source }}{% if l.rank %} #{{ l.rank }}{% endif %}</a>
         <span class="badge b-{{ l.status }}">{{ l.status }}</span>{% if not loop.last %}<br>{% endif %}
       {% endfor %}</td>
     </tr>

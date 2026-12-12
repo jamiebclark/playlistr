@@ -1128,7 +1128,9 @@ dependencies = [
     { name = "anyio" },
     { name = "fastapi" },
     { name = "fastmcp" },
+    { name = "httpx" },
     { name = "jinja2" },
+    { name = "plexapi" },
     { name = "python-multipart" },
     { name = "rapidfuzz" },
     { name = "sqlmodel" },
@@ -1148,7 +1150,9 @@ requires-dist = [
     { name = "anyio" },
     { name = "fastapi" },
     { name = "fastmcp" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "jinja2" },
+    { name = "plexapi", specifier = ">=4.18.3" },
     { name = "python-multipart" },
     { name = "rapidfuzz" },
     { name = "sqlmodel" },
@@ -1161,6 +1165,18 @@ dev = [
     { name = "httpx" },
     { name = "pytest" },
     { name = "python-semantic-release", specifier = ">=10.7.0" },
+]
+
+[[package]]
+name = "plexapi"
+version = "4.18.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/68/69/e8b69e19998ddc91799ef1fa639380c60c3f1e92d018d1ca8702dca2b7bd/plexapi-4.18.3.tar.gz", hash = "sha256:6c34977ccf7057b204aa5d904f15ff41ea8831df05fedf51432adaa3124d7551", size = 163194, upload-time = "2026-09-28T06:08:56.404Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/79/bc/9e218dfda0a25fc16994ddfbf869503b80375a4d37bf2d8e7ee8d3e77390/plexapi-4.18.3-py3-none-any.whl", hash = "sha256:d59948f1f4b345a58a46e189bfccc7dadd86a6266ec2c97cd072a113a2d3c81d", size = 178421, upload-time = "2026-09-28T06:08:54.993Z" },
 ]
 
 [[package]]

@@ -70,7 +70,7 @@ async def test_tools_over_mcp(fake, no_auth):
         assert names == {
             "list_sources", "find_lists", "get_list", "create_list", "add_entries", "match_list",
             "build_playlist", "set_entry_status", "set_entries_status", "rematch_entry",
-            "update_entry", "overlap",
+            "update_entry", "overlap", "list_providers",
         }
         assert (await c.call_tool("list_sources", {})).structured_content == {"result": []}
 

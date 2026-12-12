@@ -35,6 +35,26 @@ class Settings:
         default_factory=lambda: os.environ.get("PLAYLIST_PRIVACY", "PRIVATE").upper()
     )
 
+    # Spotify (PKCE login from the web UI; the client id can also be entered there)
+    spotify_client_id: str = field(default_factory=lambda: os.environ.get("SPOTIFY_CLIENT_ID", ""))
+    spotify_redirect_uri: str = field(
+        default_factory=lambda: os.environ.get("SPOTIFY_REDIRECT_URI", "")
+    )
+    spotify_fake: bool = field(default_factory=lambda: _bool("SPOTIFY_FAKE"))
+
+    # Plex (URL and token can also be entered in the web UI)
+    plex_url: str = field(default_factory=lambda: os.environ.get("PLEX_URL", "").rstrip("/"))
+    plex_token: str = field(default_factory=lambda: os.environ.get("PLEX_TOKEN", ""))
+    # Music libraries to search, by name; empty = every music library on the server.
+    plex_libraries: list[str] = field(default_factory=lambda: _list("PLEX_LIBRARIES"))
+    plex_fake: bool = field(default_factory=lambda: _bool("PLEX_FAKE"))
+
+    # Which provider pages and tools use when none is given: ytm, spotify or plex.
+    # Empty = the first connected one.
+    default_provider: str = field(
+        default_factory=lambda: os.environ.get("DEFAULT_PROVIDER", "").strip().lower()
+    )
+
     # Matching thresholds (0-100)
     auto_match_threshold: float = field(
         default_factory=lambda: float(os.environ.get("AUTO_MATCH_THRESHOLD", "85"))
@@ -66,6 +86,11 @@ class Settings:
     @property
     def resolved_ytm_auth_file(self) -> Path:
         return self.ytm_auth_file or (self.data_dir / "browser.json")
+
+    @property
+    def resolved_spotify_redirect_uri(self) -> str:
+        # Spotify only allows http for loopback addresses, and not "localhost".
+        return self.spotify_redirect_uri or f"http://127.0.0.1:{self.ui_port}/spotify/callback"
 
 
 settings = Settings()

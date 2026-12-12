@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Spotify · Playlistr{% endblock %}
+{% block content %}
+<h1>Spotify</h1>
+
+{% if status.mode == "fake" %}
+<p>Using the demo catalog (<code>SPOTIFY_FAKE=1</code>); nothing is sent to Spotify.</p>
+{% else %}
+{% if status.mode == "saved" %}
+<p>Connected as <strong>{{ status.account or "unknown account" }}</strong>
+  <span class="muted">· saved {{ status.saved_at[:16].replace("T", " ") }} UTC</span></p>
+<form method="post" action="/spotify/disconnect">
+  <button>Disconnect</button>
+  <span class="muted">Forgets the saved login. Playlists already made stay in Spotify.</span>
+</form>
+<h2>Reconnect</h2>
+{% else %}
+<p><strong>Not connected.</strong> Matching and playlists on Spotify need a login.</p>
+<h2>Connect</h2>
+{% endif %}
+<ol>
+  <li>Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>
+    (Web API). Its owner needs Spotify Premium. New apps can be used by the owner and up to five
+    users added under <strong>User Management</strong>.</li>
+  <li>Add this exact <strong>Redirect URI</strong> in the app's settings:
+    <code>{{ status.redirect_uri }}</code>
+    <div class="small muted">Spotify only allows plain http for 127.0.0.1. To use another address,
+      set <code>SPOTIFY_REDIRECT_URI</code> to an https URL that reaches <code>/spotify/callback</code> here.</div></li>
+  <li>Paste the app's <strong>Client ID</strong> and continue. No client secret is needed.</li>
+</ol>
+<form method="post" action="/spotify/login">
+  <input name="client_id" value="{{ status.client_id or '' }}" placeholder="Client ID" size="40"
+         required spellcheck="false" autocomplete="off">
+  <button class="primary">Continue to Spotify</button>
+</form>
+<p>After you approve, Spotify sends you to the redirect URI. If Playlistr is open on this same
+  computer at that address, you're done. Otherwise the page won't load; that's expected. Copy the
+  whole address from the address bar (it contains <code>?code=…</code>) and paste it here:</p>
+<form method="post" action="/spotify/connect">
+  <input name="callback" placeholder="http://127.0.0.1:…/spotify/callback?code=…&state=…" size="70"
+         required spellcheck="false" autocomplete="off">
+  <button class="primary" data-busy="Checking with Spotify…">Finish connecting</button>
+</form>
+<p class="muted">The login is saved in Playlistr's database, so treat backups of the data folder
+  like a password. Claude's tools can't read it.</p>
+{% endif %}
+{% endblock %}

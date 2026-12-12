@@ -96,7 +96,7 @@ def rank_candidates(
     seen: set[str] = set()
     scored: list[tuple[float, dict[str, Any]]] = []
     for r in results:
-        bid = r.get("browseId")
+        bid = r.get("id")
         if not bid or bid in seen:
             continue
         seen.add(bid)

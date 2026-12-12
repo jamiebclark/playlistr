@@ -5,29 +5,38 @@
 <p class="muted">
   {{ lst.source }}{% if lst.year %} · {{ lst.year }}{% endif %} ·
   <a href="{{ lst.url }}" target="_blank" rel="noopener">article ↗</a>
-  {% if lst.ytm_playlist_url %} · <a href="{{ lst.ytm_playlist_url }}" target="_blank" rel="noopener">YouTube Music playlist ↗</a>{% endif %}
+  {% for pl in lst.playlists %} · {% if pl.url %}<a href="{{ pl.url }}" target="_blank" rel="noopener">{{ pl.label }} playlist ↗</a>{% else %}{{ pl.label }} playlist{% endif %}{% endfor %}
 </p>
+<nav class="tabs">
+  {% for p in providers %}{% if p.connected or p.key == provider %}
+  <a href="/lists/{{ lst.id }}?provider={{ p.key }}" {% if p.key == provider %}class="active"{% endif %}>{{ p.label }}</a>
+  {% endif %}{% endfor %}
+</nav>
 <p class="small">
   {% for st in statuses %}{% if lst.counts.get(st) %}<span class="badge b-{{ st }}">{{ st.replace('_', ' ') }} {{ lst.counts[st] }}</span> {% endif %}{% endfor %}
 </p>
 
 <div class="toolbar">
   <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
+    <input type="hidden" name="provider" value="{{ provider }}">
     <button class="primary" data-busy="Matching… (this can take a minute)">Match pending</button>
   </form>
   <form class="inline" method="post" action="/lists/{{ lst.id }}/match">
     <input type="hidden" name="rematch_all" value="1">
+    <input type="hidden" name="provider" value="{{ provider }}">
     <button data-busy="Re-matching…" title="Re-search every entry that isn't manual, kept, ignored or already in the playlist">Re-match all</button>
   </form>
   <form class="inline" method="post" action="/lists/{{ lst.id }}/build">
-    <button class="primary" data-busy="Building playlist…">{% if lst.ytm_playlist_id %}Update playlist{% else %}Build playlist{% endif %}</button>
+    <input type="hidden" name="provider" value="{{ provider }}">
+    <button class="primary" data-busy="Building playlist…">{% if lst.playlist_id %}Update{% else %}Build{% endif %} {{ provider_label }} playlist</button>
   </form>
 </div>
 
 <form id="bulk" class="toolbar" method="post" action="/lists/{{ lst.id }}/status">
+  <input type="hidden" name="provider" value="{{ provider }}">
   <span class="small muted"><span id="bulk-count">0</span> selected:</span>
   <button name="status" value="kept">Keep</button>
-  <button name="status" value="ignored" title="Removes their tracks from the playlist">Ignore</button>
+  <button name="status" value="ignored" title="Removes their tracks from every playlist">Ignore</button>
   <button name="status" value="matched" title="Accept the best guess, or un-ignore">Accept</button>
 </form>
 
@@ -35,7 +44,7 @@
   <thead>
     <tr><th><input type="checkbox" id="bulk-all" title="Select all" aria-label="Select all"></th>
         <th class="num">#</th><th>From the list</th><th>Status</th><th class="num">Score</th>
-        <th>YouTube Music match</th><th>Actions</th></tr>
+        <th>{{ provider_label }} match</th><th>Actions</th></tr>
   </thead>
   <tbody>
   {% for e in lst.entries %}{% include "_entry_row.html" %}{% endfor %}
@@ -61,6 +70,7 @@
 <details style="margin-top:24px">
   <summary>Add more entries</summary>
   <form method="post" action="/lists/{{ lst.id }}/entries">
+    <input type="hidden" name="provider" value="{{ provider }}">
     <textarea name="entries_text" rows="6" placeholder="26. Artist - Album"></textarea>
     <button>Add</button>
   </form>
@@ -69,6 +79,7 @@
 <details style="margin-top:12px">
   <summary>Edit or delete this list</summary>
   <form method="post" action="/lists/{{ lst.id }}/edit">
+    <input type="hidden" name="provider" value="{{ provider }}">
     <div class="grid">
       <label>Title</label><input name="title" value="{{ lst.title }}">
       <label>Year</label><input name="year" value="{{ lst.year or '' }}" size="6">
@@ -77,7 +88,7 @@
     <p><button>Save</button></p>
   </form>
   <form method="post" action="/lists/{{ lst.id }}/delete"
-        onsubmit="return confirm('Delete this list from Playlistr? The YouTube Music playlist is kept.')">
+        onsubmit="return confirm('Delete this list from Playlistr? Its playlists are kept.')">
     <button>Delete list</button>
   </form>
 </details>
