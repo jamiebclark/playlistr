@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-12)
+
+### Continuous Integration
+
+- Update uv.lock's project version in the release commit
+  ([`1ada59d`](https://github.com/jamiebclark/playlistr/commit/1ada59dd69e71c6d8ecb3fa7643d0e87ef565d67))
+
+### Features
+
+- **ytm**: Connect YouTube Music from the web UI instead of a browser.json file
+  ([`37e17d1`](https://github.com/jamiebclark/playlistr/commit/37e17d187387ed554a17f31336a988f55ed37c2f))
+
+
 ## v0.2.1 (2026-12-12)
 
 ### Bug Fixes
