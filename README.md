@@ -116,7 +116,8 @@ then `build_playlist`. Later: "ignore #14, keep #3 and #22".
 
 - **Lists**: every imported list with status counts and a playlist link.
 - **List page**: match, build/update the playlist, and per album accept / keep / ignore, pick
-  another candidate, search again, or fix the extracted text.
+  another candidate, search again, or fix the extracted text. Tick several rows (or all) to
+  keep, ignore or accept them in one go; keeping skips albums whose match is still a guess.
 - **New list**: paste `rank. Artist - Album` lines; works without Claude.
 - **Sources**: per-site kept rate (kept ÷ (kept + ignored)) and notes.
 - **Overlap**: albums that appear on several lists.

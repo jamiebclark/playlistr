@@ -592,6 +592,9 @@ def set_entry_status(entry_id: int, status: str, note: str | None = None) -> dic
         lst = s.get(BestOfList, e.list_id)
         if new in (EntryStatus.kept, EntryStatus.matched) and not e.ytm_browse_id:
             raise ServiceError("entry has no YTM match; use rematch_entry first")
+        if new == EntryStatus.kept and e.status in (EntryStatus.needs_review, EntryStatus.no_match):
+            # Keeping would silently confirm a guess nobody checked.
+            raise ServiceError("its match is only a guess; accept it (matched) or rematch first")
         removed = 0
         if new == EntryStatus.ignored and e.in_playlist:
             removed = _remove_entry_tracks(s, lst, e)
@@ -609,6 +612,31 @@ def set_entry_status(entry_id: int, status: str, note: str | None = None) -> dic
     out["tracks_removed"] = removed
     if new in PLAYLIST_STATUSES and not out["in_playlist"]:
         out["hint"] = "run build_playlist to add it"
+    return out
+
+
+def set_statuses(entry_ids: list[int], status: str, note: str | None = None) -> dict[str, Any]:
+    """set_entry_status for several entries; one failing doesn't stop the rest."""
+    if not entry_ids:
+        raise ServiceError("no entries selected")
+    updated: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for entry_id in dict.fromkeys(entry_ids):  # de-dupe, keep order
+        try:
+            updated.append(set_entry_status(entry_id, status, note))
+        except (ServiceError, YTMError) as exc:
+            with session_scope() as s:
+                e = s.get(Entry, entry_id)
+            errors.append({"entry_id": entry_id, "rank": e.rank if e else None, "error": str(exc)})
+    out: dict[str, Any] = {
+        "status": status,
+        "updated": [{"id": e["id"], "rank": e["rank"], "artist": e["artist"], "album": e["album"]}
+                    for e in updated],
+        "tracks_removed": sum(e["tracks_removed"] for e in updated),
+        "errors": errors,
+    }
+    if any("hint" in e for e in updated):
+        out["hint"] = "run build_playlist to add the ones not in the playlist yet"
     return out
 
 

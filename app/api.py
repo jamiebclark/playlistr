@@ -71,6 +71,12 @@ class StatusIn(BaseModel):
     note: str | None = None
 
 
+class BulkStatusIn(BaseModel):
+    entry_ids: list[int]
+    status: str
+    note: str | None = None
+
+
 class RematchIn(BaseModel):
     browse_id: str | None = None
     query: str | None = None
@@ -156,6 +162,11 @@ def update_entry(entry_id: int, body: EntryPatch) -> dict[str, Any]:
 @router.post("/entries/{entry_id}/status")
 def set_entry_status(entry_id: int, body: StatusIn) -> dict[str, Any]:
     return service.set_entry_status(entry_id, body.status, note=body.note)
+
+
+@router.post("/entries/status")
+def set_statuses(body: BulkStatusIn) -> dict[str, Any]:
+    return service.set_statuses(body.entry_ids, body.status, note=body.note)
 
 
 @router.post("/entries/{entry_id}/rematch")

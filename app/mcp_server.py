@@ -39,7 +39,8 @@ Typical flow when the user pastes a list URL:
 5. build_playlist(list_id) and give the user the playlist URL. Run it again after any
    later accepts; it only adds what's missing and puts albums in rank position.
 6. While listening, the user says things like "ignore #14, keep #3": look up entry ids
-   by rank in get_list, then set_entry_status. Ignoring removes the album from the playlist.
+   by rank in get_list, then set_entry_status (set_entries_status for several at once).
+   Ignoring removes the album from the playlist.
 Entry ids are not ranks; always map rank -> id via get_list/match_list output.
 """
 
@@ -199,6 +200,18 @@ def create_mcp() -> FastMCP:
             afterwards to add it.
         """
         return await _call(service.set_entry_status, entry_id, status, note=note)
+
+    @mcp.tool
+    async def set_entries_status(
+        entry_ids: list[int], status: Literal["ignored", "kept", "matched"],
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """set_entry_status for many entries in one call ("keep all of these", "keep every
+        album rated 4.5+", "ignore everything except #3"). Pick the entry ids yourself from
+        get_list. An entry that fails (e.g. kept without a match) is listed in `errors` and
+        doesn't stop the others.
+        """
+        return await _call(service.set_statuses, entry_ids, status, note=note)
 
     @mcp.tool
     async def rematch_entry(

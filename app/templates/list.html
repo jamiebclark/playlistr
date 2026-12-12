@@ -24,15 +24,39 @@
   </form>
 </div>
 
+<form id="bulk" class="toolbar" method="post" action="/lists/{{ lst.id }}/status">
+  <span class="small muted"><span id="bulk-count">0</span> selected:</span>
+  <button name="status" value="kept">Keep</button>
+  <button name="status" value="ignored" title="Removes their tracks from the playlist">Ignore</button>
+  <button name="status" value="matched" title="Accept the best guess, or un-ignore">Accept</button>
+</form>
+
 <table>
   <thead>
-    <tr><th class="num">#</th><th>From the list</th><th>Status</th><th class="num">Score</th>
+    <tr><th><input type="checkbox" id="bulk-all" title="Select all" aria-label="Select all"></th>
+        <th class="num">#</th><th>From the list</th><th>Status</th><th class="num">Score</th>
         <th>YouTube Music match</th><th>Actions</th></tr>
   </thead>
   <tbody>
   {% for e in lst.entries %}{% include "_entry_row.html" %}{% endfor %}
   </tbody>
 </table>
+<script>
+  // Row checkboxes belong to the #bulk form; rows are re-rendered by HTMX, so delegate.
+  (() => {
+    const boxes = () => document.querySelectorAll("input[name=entry_ids]");
+    const all = document.getElementById("bulk-all");
+    const update = () => {
+      const n = [...boxes()].filter(b => b.checked).length;
+      document.getElementById("bulk-count").textContent = n;
+      all.checked = n > 0 && n === boxes().length;
+      all.indeterminate = n > 0 && n < boxes().length;
+    };
+    all.addEventListener("change", () => { boxes().forEach(b => b.checked = all.checked); update(); });
+    document.addEventListener("change", ev => { if (ev.target.name === "entry_ids") update(); });
+    document.body.addEventListener("htmx:afterSwap", update);
+  })();
+</script>
 
 <details style="margin-top:24px">
   <summary>Add more entries</summary>

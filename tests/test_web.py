@@ -41,7 +41,10 @@ def test_api_flow(client):
 
     e2 = client.get(f"/api/lists/{list_id}").json()["entries"][1]
     r = client.post(f"/api/entries/{e2['id']}/status", json={"status": "kept"})
+    assert r.status_code == 400 and "only a guess" in r.json()["error"]
+    r = client.post(f"/api/entries/{e2['id']}/status", json={"status": "matched"})
     assert r.json()["hint"] == "run build_playlist to add it"
+    client.post(f"/api/entries/{e2['id']}/status", json={"status": "kept"})
     assert client.post(f"/api/lists/{list_id}/playlist").json()["albums_added"] == 1
 
     assert client.get("/api/sources").json()[0]["kept_rate"] == 1.0
@@ -120,3 +123,25 @@ def test_unwritable_data_dir_fails_clearly(tmp_path, monkeypatch):
     monkeypatch.setattr(main.os, "access", lambda *a: False)
     with pytest.raises(SystemExit, match="isn't writable"):
         main.check_data_dir()
+
+
+def test_ui_bulk_status(client):
+    lst = client.post("/api/lists", json=BODY).json()
+    client.post(f"/lists/{lst['id']}/match")
+    ids = [e["id"] for e in client.get(f"/api/lists/{lst['id']}").json()["entries"]]
+
+    page = client.get(f"/lists/{lst['id']}").text
+    assert 'id="bulk"' in page and page.count('name="entry_ids"') == 3
+
+    r = client.post(f"/lists/{lst['id']}/status", data={"status": "kept", "entry_ids": ids[:2]},
+                    follow_redirects=False)
+    assert r.status_code == 303 and "Kept" in r.headers["location"]
+    assert "%232%3A+its+match+is+only+a+guess" in r.headers["location"]  # "#2: ...", needs_review
+    statuses = [e["status"] for e in client.get(f"/api/lists/{lst['id']}").json()["entries"]]
+    assert statuses[:2] == ["kept", "needs_review"]
+
+    r = client.post(f"/lists/{lst['id']}/status", data={"status": "kept"}, follow_redirects=False)
+    assert "err=" in r.headers["location"]
+
+    r = client.post("/api/entries/status", json={"entry_ids": [ids[2]], "status": "ignored"})
+    assert r.json()["updated"][0]["id"] == ids[2]

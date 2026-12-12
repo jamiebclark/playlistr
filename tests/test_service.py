@@ -285,3 +285,32 @@ def test_source_stats_and_overlap(fake):
     shared = {g["browse_id"] for g in service.overlap(min_lists=2)}
     assert shared == {ids["ulcerate"], ids["gojira"]}
     assert [x["source"] for x in service.find_lists(source="decibel")] == ["Decibel"]
+
+
+def test_bulk_status_keeps_and_ignores_with_per_entry_errors(fake):
+    ids, lst = build_three(fake)
+    e1, e2, e3 = (entry(lst, r) for r in (1, 2, 3))
+    out = service.set_statuses([e1["id"], e3["id"], e1["id"]], "kept")
+    assert [u["rank"] for u in out["updated"]] == [1, 3] and not out["errors"]
+    assert [entry(service.get_list(lst["id"]), r)["status"] for r in (1, 2, 3)] == [
+        "kept", "matched", "kept"]
+
+    out = service.set_statuses([e2["id"], 99999], "ignored")
+    assert out["tracks_removed"] == 3
+    assert out["errors"] == [{"entry_id": 99999, "rank": None, "error": "entry 99999 not found"}]
+    assert playlist_albums(fake, lst["ytm_playlist_id"]) == [ids["ulcerate"], ids["spirit"]]
+
+    with pytest.raises(ServiceError, match="no entries"):
+        service.set_statuses([], "kept")
+
+
+def test_keep_refuses_an_unconfirmed_guess(fake):
+    seed(fake)
+    lst = service.create_list(URL, "MetalSucks", "Best", entries((1, "Deafheaven", "Lonely People With Power")))
+    e = service.match_list(lst["id"])["entries"][0]
+    assert e["status"] == "needs_review"
+    out = service.set_statuses([e["id"]], "kept")
+    assert not out["updated"] and out["errors"][0]["rank"] == 1
+    assert "only a guess" in out["errors"][0]["error"]
+    service.set_entry_status(e["id"], "matched")
+    assert service.set_entry_status(e["id"], "kept")["status"] == "kept"

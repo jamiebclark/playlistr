@@ -117,6 +117,25 @@ def build(list_id: int):
     return _redirect(f"/lists/{list_id}", msg=msg, err=err)
 
 
+@router.post("/lists/{list_id}/status")
+def bulk_status(list_id: int, status: str = Form(...), entry_ids: list[int] = Form([])):
+    try:
+        r = service.set_statuses(entry_ids, status)
+    except ServiceError as exc:
+        return _redirect(f"/lists/{list_id}", err=str(exc))
+    n = len(r["updated"])
+    msg = f"{status.capitalize()}: {n} album{'' if n == 1 else 's'}"
+    if r["tracks_removed"]:
+        msg += f", {r['tracks_removed']} tracks removed from the playlist"
+    if r.get("hint"):
+        msg += ". Update the playlist to add the new ones"
+    err = "; ".join(
+        f"#{e['rank']}: {e['error']}" if e["rank"] is not None else f"entry {e['entry_id']}: {e['error']}"
+        for e in r["errors"]
+    ) or None
+    return _redirect(f"/lists/{list_id}", msg=msg + ".", err=err)
+
+
 @router.post("/lists/{list_id}/edit")
 def edit_list(list_id: int, title: str = Form(...), year: str = Form(""), notes: str = Form("")):
     try:
