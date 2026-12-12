@@ -1,0 +1,154 @@
+# Playlistr
+
+Turn year-end "best of" album lists into YouTube Music playlists for previewing, then keep track
+of which albums you kept or skipped so you can see which sites are worth following.
+
+You paste a list URL into Claude. Claude reads the article and extracts the albums, and this
+service (through its MCP tools) matches them on YouTube Music, builds a private playlist in rank
+order, and records what you keep or ignore. There's also a plain web UI that does everything
+without Claude.
+
+See [SPEC.md](SPEC.md) for the design.
+
+```
+Claude ──HTTPS──> reverse proxy ──> :8081  /mcp + OAuth   (public, GitHub login + allowlist)
+LAN browser ─────────────────────> :8080  web UI + /api  (LAN only, no auth)
+                                     │
+                         SQLite in /data, YouTube Music via ytmusicapi
+```
+
+## Quick try (no YouTube account)
+
+```sh
+docker run --rm -p 8080:8080 -e YTM_FAKE=1 -e MCP_AUTH=none ghcr.io/jamiebclark/playlistr
+```
+
+Open http://localhost:8080, click **New list** and paste something like:
+
+```
+1. Ulcerate - Cutting the Throat of God
+2. Deafheaven - Lonely People With Power
+3. Gojira - Ascension
+```
+
+The fake catalog has a handful of albums, enough to see matched / needs review / no match.
+
+## Install on Unraid
+
+1. **Data folder**
+   ```sh
+   mkdir -p /mnt/user/appdata/playlistr && chown 99:100 /mnt/user/appdata/playlistr
+   ```
+2. **YouTube Music auth** (`browser.json`, see below) into that folder.
+3. **GitHub OAuth App** and **`.env`** (see below).
+4. **Run** with [docker-compose.yml](docker-compose.yml) (Compose Manager plugin), or as a plain
+   Docker container with the same image, ports, volume, `--user 99:100` and env vars.
+5. **Reverse proxy**: expose port **8081 only**, over HTTPS, at `PUBLIC_URL`. Never expose 8080.
+6. **Connect Claude** (see below).
+
+### YouTube Music auth (`browser.json`)
+
+This uses ytmusicapi's browser-header auth. It acts as your logged-in YouTube Music web session and
+lasts roughly two years unless you log out of that browser session. (ytmusicapi labels it
+deprecated in favour of OAuth, but OAuth now needs your own Google Cloud client; browser auth
+still works.)
+
+1. Open https://music.youtube.com in a browser where you're logged in, open DevTools → Network.
+2. Click around (e.g. open your Library) and find a **POST** request to `music.youtube.com/youtubei/v1/browse`.
+3. Copy its **request headers** (Firefox: right-click → Copy → Copy Request Headers; Chrome:
+   select the request, Headers → Request Headers, "view source", copy).
+4. Run, paste the headers, then press Enter and Ctrl-D (Ctrl-Z Enter on Windows):
+   ```sh
+   docker exec -it playlistr ytmusicapi browser --file /data/browser.json
+   ```
+   or locally with `uvx ytmusicapi browser --file browser.json` and copy the file into the data folder.
+
+Then restart the container. `GET /api/health` reports whether the file was found.
+
+### GitHub OAuth App
+
+GitHub → Settings → Developer settings → OAuth Apps → New OAuth App:
+
+- Homepage URL: your `PUBLIC_URL`
+- Authorization callback URL: `PUBLIC_URL/auth/callback`, e.g. `https://bestof.example.com/auth/callback`
+
+Copy the client ID and generate a client secret into `.env`.
+
+### `.env`
+
+Copy [.env.example](.env.example) to `.env` next to the compose file and fill in:
+
+| Variable | |
+|---|---|
+| `PUBLIC_URL` | The HTTPS URL your proxy serves port 8081 on, no trailing slash |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | From the OAuth App |
+| `ALLOWED_GITHUB_USERS` | Your GitHub username (comma-separated for more). Anyone else who logs in gets no tools |
+| `JWT_SIGNING_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep it stable |
+| `PLAYLIST_PRIVACY` | `PRIVATE` (default), `UNLISTED` or `PUBLIC` |
+| `AUTO_MATCH_THRESHOLD` / `REVIEW_THRESHOLD` | Match score cut-offs, default 85 / 60 |
+
+OAuth state (registered clients, tokens) is kept encrypted under `/data/fastmcp`, so Claude stays
+connected across restarts.
+
+### Reverse proxy
+
+Proxy `https://PUBLIC_URL/` → `http://<unraid-ip>:8081/` (the whole host, not just `/mcp`: the
+OAuth routes `/.well-known/*`, `/authorize`, `/token`, `/register`, `/auth/callback` and the consent
+page live there too). Claude needs it on port 443 with a valid certificate. Optionally allowlist
+Anthropic's published outbound IP ranges at the proxy.
+
+### Connect Claude
+
+In Claude: **Customize → Connectors → Add custom connector**, URL `PUBLIC_URL/mcp`. You'll be
+sent through GitHub login and a consent page. Then in a chat:
+
+> Here's MetalSucks' best of 2025: https://… Make me a playlist.
+
+Claude extracts the list, calls `create_list` → `match_list`, asks you about uncertain matches,
+then `build_playlist`. Later: "ignore #14, keep #3 and #22".
+
+## Web UI
+
+`http://<unraid-ip>:8080`
+
+- **Lists**: every imported list with status counts and a playlist link.
+- **List page**: match, build/update the playlist, and per album accept / keep / ignore, pick
+  another candidate, search again, or fix the extracted text.
+- **New list**: paste `rank. Artist - Album` lines; works without Claude.
+- **Sources**: per-site kept rate (kept ÷ (kept + ignored)) and notes.
+- **Overlap**: albums that appear on several lists.
+
+JSON API docs at `/api/docs`.
+
+## How playlists behave
+
+- Albums are added track by track (not as linked album playlists), so ignoring one removes exactly its tracks.
+- Albums added later (an accepted guess, an un-ignore, a rematch) are moved into rank position.
+- **Build / Update playlist** is safe to re-run; it only adds what's missing.
+- Deleting a list in Playlistr never deletes the YouTube Music playlist.
+- Editing your playlist by hand in YouTube Music is fine; Playlistr looks up rows it can't find.
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+uv run pytest
+YTM_FAKE=1 MCP_AUTH=none DATA_DIR=./data uv run python -m app.main
+```
+
+All logic lives in `app/service.py`; `api.py`, `ui.py` and `mcp_server.py` are thin adapters over it.
+Tests run against an in-memory fake YouTube Music (`FakeYTM`), no network.
+
+Pushes to `main` run the tests and publish `ghcr.io/jamiebclark/playlistr:latest`; `v*` tags also
+publish a version tag.
+
+## Status
+
+Phase 1 of [SPEC.md](SPEC.md) is built. Still to do:
+
+- A first run against a real YouTube Music account (the shape of ytmusicapi's add-to-playlist
+  result and playlist reordering are only tested against the fake).
+- Phase 2: per-source trends by year, CSV/JSON export.
+- Phase 3: send kept albums to Lidarr.

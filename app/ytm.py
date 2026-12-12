@@ -189,6 +189,8 @@ class FakeYTM:
 
     def remove_tracks(self, playlist_id: str, tracks: list[dict[str, str]]) -> None:
         drop = {t["setVideoId"] for t in tracks}
+        if unknown := drop - {r["setVideoId"] for r in self.playlists[playlist_id]}:
+            raise YTMError(f"setVideoIds not in playlist: {sorted(unknown)}")
         self.playlists[playlist_id] = [
             r for r in self.playlists[playlist_id] if r["setVideoId"] not in drop
         ]

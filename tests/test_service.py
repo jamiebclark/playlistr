@@ -197,6 +197,19 @@ def test_shared_track_is_not_removed_with_the_other_album(fake):
     assert len(remaining) == 3
 
 
+def test_ignore_after_tracks_were_removed_by_hand(fake):
+    ids, lst = build_three(fake)
+    pid = lst["ytm_playlist_id"]
+    # The user deletes two of Gojira's three tracks in YouTube Music.
+    gojira_vids = {t["videoId"] for t in fake.get_album(ids["gojira"])["tracks"]}
+    gojira_rows = [r for r in fake.playlists[pid] if r["videoId"] in gojira_vids]
+    fake.remove_tracks(pid, gojira_rows[:2])
+
+    out = service.set_entry_status(entry(lst, 2)["id"], "ignored")
+    assert out["tracks_removed"] == 1 and not out["in_playlist"]
+    assert playlist_albums(fake, pid) == [ids["ulcerate"], ids["spirit"]]
+
+
 def test_remove_failure_keeps_track_rows(fake, monkeypatch):
     _, lst = build_three(fake)
     e = entry(lst, 1)

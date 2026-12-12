@@ -457,8 +457,15 @@ def _remove_entry_tracks(s: Session, lst: BestOfList, e: Entry) -> int:
     removable = [
         {"videoId": t.video_id, "setVideoId": t.set_video_id} for t in tracks if t.set_video_id
     ]
-    # If this raises, the rows stay so a retry can still find the tracks.
-    get_ytm().remove_tracks(lst.ytm_playlist_id, removable)
+    ytm = get_ytm()
+    try:
+        ytm.remove_tracks(lst.ytm_playlist_id, removable)
+    except YTMError:
+        # Probably a stale row (removed by hand in YTM). Retry with the rows still there;
+        # if this raises too, the track rows stay so a later retry can find them.
+        live = {r["setVideoId"] for r in ytm.playlist_rows(lst.ytm_playlist_id)}
+        removable = [r for r in removable if r["setVideoId"] in live]
+        ytm.remove_tracks(lst.ytm_playlist_id, removable)
     for t in tracks:
         s.delete(t)
     e.in_playlist = False

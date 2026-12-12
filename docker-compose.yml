@@ -1,0 +1,16 @@
+services:
+  playlistr:
+    image: ghcr.io/jamiebclark/playlistr:latest
+    # build: .            # uncomment to build locally instead of pulling
+    container_name: playlistr
+    restart: unless-stopped
+    env_file: .env
+    # On Unraid, run as nobody:users so files in appdata have the usual owner.
+    user: "99:100"
+    volumes:
+      - /mnt/user/appdata/playlistr:/data
+    ports:
+      # Web UI + /api: LAN only. It has no auth and can edit your YouTube Music account.
+      - "8080:8080"
+      # MCP + OAuth: point your reverse proxy here. The only port to expose publicly.
+      - "8081:8081"
