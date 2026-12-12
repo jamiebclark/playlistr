@@ -148,8 +148,18 @@ YTM_FAKE=1 MCP_AUTH=none DATA_DIR=./data uv run python -m app.main
 All logic lives in `app/service.py`; `api.py`, `ui.py` and `mcp_server.py` are thin adapters over it.
 Tests run against an in-memory fake YouTube Music (`FakeYTM`), no network.
 
-Pushes to `main` run the tests and publish `ghcr.io/jamiebclark/playlistr:latest`; `v*` tags also
-publish a version tag.
+### Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org)
+(`feat(ui): add CSV export`, `fix(ytm): …`). Enable the local check with
+`git config core.hooksPath .githooks`; CI checks every pushed commit as well.
+
+Each push to `main` runs the tests, then
+[python-semantic-release](https://python-semantic-release.readthedocs.io) works out the next
+version from the commits since the last release (`fix` → patch, `feat` → minor, breaking → major,
+minor while on 0.x), bumps `pyproject.toml`, updates [CHANGELOG.md](CHANGELOG.md), tags `vX.Y.Z`
+and creates a GitHub Release. The image is published as `ghcr.io/jamiebclark/playlistr:latest`
+and, for releases, `:X.Y.Z` and `:X.Y`, so on Unraid you can pin a version instead of `latest`.
 
 ## Status
 
