@@ -43,8 +43,9 @@ def check_data_dir() -> None:
     if not os.access(d, os.W_OK | os.X_OK):
         who = f"uid {os.getuid()}, gid {os.getgid()}" if hasattr(os, "getuid") else "this user"
         raise SystemExit(
-            f"DATA_DIR {d} isn't writable by {who}. On Unraid: "
-            f"chown -R 99:100 /mnt/user/appdata/playlistr (the folder mounted at {d})"
+            f"DATA_DIR {d} isn't writable by {who}. The container was started as that user "
+            f"(`user:` in compose / --user), so it couldn't fix ownership itself. Remove that and "
+            f"set PUID/PGID instead, or chown the host folder mounted at {d} to {who}."
         )
 
 
