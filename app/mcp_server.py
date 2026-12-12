@@ -49,6 +49,10 @@ to use the default (list_providers shows which are connected and the default). M
 playlists are separate per provider: matching on Spotify doesn't touch the YouTube Music match.
 "kept" and "ignored" are the user's verdict on the album and apply to every provider.
 On Plex, no_match means the album isn't in the user's library.
+
+Lidarr (optional, see lidarr_status): send_to_lidarr hands kept albums to Lidarr to download.
+Each entry's `lidarr` shows what happened; for needs_review ones show the user the candidates
+and use pick_lidarr_album. not_found usually means the album isn't on MusicBrainz yet.
 """
 
 
@@ -216,7 +220,7 @@ def create_mcp() -> FastMCP:
         """Record the user's verdict on an entry (by entry id, not rank).
 
         ignored: not interested; removes its tracks from every provider's playlist.
-        kept: the user liked it (a future Lidarr download candidate). Needs a confirmed
+        kept: the user liked it (can then be sent to Lidarr). Needs a confirmed
             match on `provider`.
         matched: accept the needs_review guess on `provider` as correct, or un-ignore /
             un-keep. Run build_playlist afterwards to add it.
@@ -268,5 +272,31 @@ def create_mcp() -> FastMCP:
         """Albums (confirmed matches on `provider`) appearing on at least min_lists lists,
         most-listed first, with each list's source, rank and the user's status for it."""
         return await _call(service.overlap, year=year, min_lists=min_lists, provider=provider)
+
+    @mcp.tool
+    async def lidarr_status() -> dict[str, Any]:
+        """Whether Lidarr is connected, and the root folder and profiles new albums get."""
+        return await _call(service.lidarr_status)
+
+    @mcp.tool
+    async def send_to_lidarr(list_id: int | None = None, entry_ids: list[int] | None = None,
+                             retry: bool = False) -> dict[str, Any]:
+        """Send kept albums to Lidarr to download: every kept entry of list_id, or the given
+        entry_ids (which must be kept). Each is looked up on MusicBrainz through Lidarr; a
+        confident match is added (monitored, and searched for unless that's turned off).
+
+        Returns added, in_lidarr (already there), needs_attention (needs_review: pick one of
+        the candidates with pick_lidarr_album; not_found: nothing close on MusicBrainz) and
+        errors. Already-sent entries are skipped; retry=True looks needs_review/not_found
+        entries of the list up again.
+        """
+        return await _call(service.send_to_lidarr, list_id=list_id, entry_ids=entry_ids,
+                           retry=retry)
+
+    @mcp.tool
+    async def pick_lidarr_album(entry_id: int, mbid: str) -> dict[str, Any]:
+        """Send a kept entry to Lidarr as a specific album: mbid is a Lidarr candidate's id
+        (a MusicBrainz release group id)."""
+        return await _call(service.pick_lidarr_album, entry_id, mbid)
 
     return mcp

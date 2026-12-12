@@ -19,6 +19,30 @@
     {% if e.verdict == "kept" and e.status != "kept" %}<div class="small muted">kept</div>{% endif %}
     {% if e.in_playlist %}<div class="small muted">in playlist</div>{% endif %}
     {% if e.manual_match %}<div class="small muted">manual</div>{% endif %}
+    {% set l = e.lidarr %}
+    {% if l and l.status in ("added", "in_lidarr") %}
+      <div class="small muted">{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}</div>
+    {% elif l %}
+      <details class="small" {% if l.status == "needs_review" %}open{% endif %}>
+        <summary>Lidarr: {% if l.status == "needs_review" %}pick album{% elif l.status == "not_found" %}not on MusicBrainz{% else %}failed{% endif %}</summary>
+        {% if l.message %}<div class="row-err">{{ l.message }}</div>{% endif %}
+        <ul class="cands">
+          {% for c in l.candidates or [] %}
+          <li>
+            <button hx-post="/entries/{{ e.id }}/lidarr" hx-vals='{"mbid": "{{ c.id }}"}'>Use</button>
+            <span class="muted">{{ "%.0f"|format(c.score) }}</span>
+            {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}
+            <span class="muted">{{ c.artist }}{% if c.year %} · {{ c.year }}{% endif %}{% if c.type %} · {{ c.type }}{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        <form hx-post="/entries/{{ e.id }}/lidarr">
+          <input name="mbid" placeholder="MusicBrainz release group id" size="24">
+          <button>Use id</button>
+        </form>
+        <button hx-post="/entries/{{ e.id }}/lidarr" style="margin-top:4px">Look up again</button>
+      </details>
+    {% endif %}
   </td>
   <td class="num">{{ "%.0f"|format(e.match_score) if e.match_score is not none else "" }}</td>
   <td>

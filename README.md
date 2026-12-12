@@ -48,10 +48,10 @@ no match.
 ## Status
 
 Phase 1 of [SPEC.md](SPEC.md) is built and in use: importing, matching and building playlists
-work against a real YouTube Music account. Spotify and Plex use the same flow. Still to come:
+work against a real YouTube Music account. Spotify and Plex use the same flow, and kept albums
+can be sent to Lidarr (Phase 3). Still to come:
 
 - Phase 2: per-source trends by year, CSV/JSON export.
-- Phase 3: send kept albums to Lidarr.
 
 ## Development
 

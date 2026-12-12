@@ -43,7 +43,7 @@ verdict and apply everywhere.
 | matched | Found with confidence (or you accepted it) | Yes, after a build |
 | needs review | A plausible match that someone should check | No, until accepted |
 | no match | Nothing close was found; there may be a weak "best guess". On Plex: **not in library** | No |
-| kept | You liked it (future: send to Lidarr) | Yes |
+| kept | You liked it; can be sent to Lidarr | Yes |
 | ignored | You didn't like it | No (its tracks are removed from every playlist) |
 
 A kept album whose match on another service is still a guess shows that guess's status there
@@ -100,6 +100,7 @@ also read the page through your browser.
 | "add #26 Artist - Album to that list and update the playlist" | Adds, matches and builds |
 | "build the Decibel list on Spotify too" | Matches and builds it there, with its own playlist |
 | "which albums on that list do I have in Plex?" | Matches it on Plex; the rest show as not in library |
+| "send the kept albums from Decibel to Lidarr" | Adds them to Lidarr and shows the ones it couldn't place |
 
 Playlists are named "\<source> – \<list title>"; ask for a different name before the first build.
 
@@ -152,7 +153,24 @@ one year.
 
 **Setup:** each music service, whether it's connected and which is the default. Each one's page
 is where to connect, reconnect or disconnect it; the Plex page also chooses which music
-libraries are searched.
+libraries are searched. Lidarr is connected there too.
+
+## Sending kept albums to Lidarr
+
+With Lidarr connected, a list page has a **Send kept to Lidarr** button. For each kept album
+not sent yet, Lidarr looks it up on MusicBrainz:
+
+- **A confident match** is added to Lidarr, monitored, and Lidarr searches for it. If its artist
+  is new to Lidarr, the artist is added with no other albums monitored. An album that was
+  already in Lidarr is monitored and searched for instead of being added twice. The album then
+  shows **in Lidarr**, linking to it there.
+- **A plausible match** shows **Lidarr: pick album** under its status, with the closest
+  MusicBrainz albums. Click **Use** on the right one, or paste a MusicBrainz release group id.
+- **Nothing close** shows **Lidarr: not on MusicBrainz**. Small-label albums often aren't
+  there yet; **Look up again** later.
+
+Pressing the button again only sends albums kept since. Un-keeping or ignoring an album
+doesn't remove it from Lidarr.
 
 ## How playlists behave
 

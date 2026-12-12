@@ -27,4 +27,17 @@
 
 <p class="muted small">The default service is <code>DEFAULT_PROVIDER</code> if it's set, otherwise the
   first connected one in this order.</p>
+
+<h2>Downloads</h2>
+<table>
+  <thead><tr><th>Service</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>Lidarr</strong></td>
+      <td>{% if lidarr.connected %}Connected · {{ lidarr.account }}{% else %}<span class="muted">Not connected</span>{% endif %}
+        <div class="small muted">Downloads the albums you keep.</div></td>
+      <td><a href="/lidarr">{{ "Manage" if lidarr.connected else "Connect" }}</a></td>
+    </tr>
+  </tbody>
+</table>
 {% endblock %}

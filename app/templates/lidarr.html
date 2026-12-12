@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Lidarr · Playlistr{% endblock %}
+{% block content %}
+<p class="small"><a href="/setup">← Setup</a></p>
+<h1>Lidarr</h1>
+<p class="muted">Sends the albums you keep to Lidarr, which downloads them. Lidarr finds albums on
+  MusicBrainz, so one that isn't there yet (common for small labels) can't be sent.</p>
+
+{% if status.connected %}
+<p>Connected to <strong>{{ status.account }}</strong> at <a href="{{ status.url }}" target="_blank" rel="noopener">{{ status.url }}</a>.</p>
+<form method="post" action="/lidarr/disconnect">
+  <button>Disconnect</button>
+  <span class="muted">Forgets the URL, API key and options. Albums already sent stay in Lidarr.</span>
+</form>
+
+<h2>New albums</h2>
+{% if opt_err %}
+<p class="row-err">Couldn't read Lidarr's options: {{ opt_err }}</p>
+{% elif options %}
+<p class="muted">Each album is added monitored. Its artist is added too if Lidarr doesn't have it
+  yet, with no other albums monitored.</p>
+<form method="post" action="/lidarr/options">
+  <div class="grid">
+    <label>Root folder</label>
+    <select name="root_folder">{% for f in options.root_folders %}
+      <option {% if f == status.root_folder %}selected{% endif %}>{{ f }}</option>{% endfor %}
+    </select>
+    <label>Quality profile</label>
+    <select name="quality_profile_id">{% for p in options.quality_profiles %}
+      <option value="{{ p.id }}" {% if p.id == status.quality_profile_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <label>Metadata profile</label>
+    <select name="metadata_profile_id">{% for p in options.metadata_profiles %}
+      <option value="{{ p.id }}" {% if p.id == status.metadata_profile_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <label>Search</label>
+    <label><input type="checkbox" name="search" value="1" {% if status.search %}checked{% endif %}>
+      Start searching for each album as soon as it's added</label>
+  </div>
+  <p><button>Save</button></p>
+</form>
+{% endif %}
+<h2>Reconnect</h2>
+{% else %}
+<p><strong>Not connected.</strong></p>
+<h2>Connect</h2>
+{% endif %}
+<ol>
+  <li><strong>URL</strong>: the address Playlistr can reach Lidarr at, e.g.
+    <code>http://192.168.1.10:8686</code> (from inside the container, so not <code>localhost</code>).</li>
+  <li><strong>API key</strong>: in Lidarr, <strong>Settings → General → Security → API Key</strong>.</li>
+</ol>
+<form method="post" action="/lidarr/connect">
+  <div class="grid">
+    <label>URL</label><input name="url" value="{{ status.url or '' }}" placeholder="http://192.168.1.10:8686" required>
+    <label>API key</label><input name="api_key" type="password" required autocomplete="off">
+  </div>
+  <p><button class="primary" data-busy="Checking with Lidarr…">Connect</button></p>
+</form>
+<p class="muted">The first root folder and its default profiles are used until you choose others.
+  The API key is saved in Playlistr's database; treat backups of the data folder like a password.</p>
+{% endblock %}

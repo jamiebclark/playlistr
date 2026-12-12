@@ -1,7 +1,7 @@
 """Database tables.
 
 source  1──* bestof_list 1──* entry 1──* entry_match 1──* entry_track
-                         1──* list_playlist
+                         1──* list_playlist   1──1 entry_lidarr
 
 Each music service ("provider": ytm, spotify, plex) has its own match per entry and its own
 playlist per list, so one list can be matched and built on several services independently.
@@ -9,7 +9,7 @@ playlist per list, so one list can be matched and built on several services inde
 `entry_match.status` lifecycle (per provider):
     pending ─match─> matched | needs_review | no_match
 `entry.verdict` (the user's, shared by all providers):
-    None | ignored (tracks removed from every playlist) | kept (for Lidarr later)
+    None | ignored (tracks removed from every playlist) | kept (can be sent to Lidarr)
 The status shown for an entry on a provider combines the two (see service._display_status).
 """
 
@@ -128,6 +128,34 @@ class EntryTrack(SQLModel, table=True):
     position: int
     track_id: str
     item_id: str | None = None
+
+
+class LidarrStatus(str, Enum):
+    added = "added"            # we added it to Lidarr
+    in_lidarr = "in_lidarr"    # it was already there (now monitored)
+    needs_review = "needs_review"  # plausible MusicBrainz albums found; pick one
+    not_found = "not_found"    # nothing close on MusicBrainz
+    error = "error"            # Lidarr refused or was unreachable; sending again retries
+
+
+class EntryLidarr(SQLModel, table=True):
+    """What happened when a kept entry was sent to Lidarr."""
+
+    __tablename__ = "entry_lidarr"
+
+    id: int | None = Field(default=None, primary_key=True)
+    entry_id: int = Field(foreign_key="entry.id", unique=True)
+    status: LidarrStatus
+    score: float | None = None
+    manual: bool = False
+    mbid: str | None = None  # MusicBrainz release group (Lidarr's foreignAlbumId)
+    lidarr_album_id: int | None = None
+    title: str | None = None
+    artist: str | None = None
+    year: str | None = None
+    candidates: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    message: str | None = None
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class AppSetting(SQLModel, table=True):
