@@ -134,7 +134,7 @@ class PlexProvider:
     def __init__(self) -> None:
         self._api: Any = None
         self._albums: list[dict[str, Any]] = []
-        self._albums_at = 0.0
+        self._albums_at: float | None = None  # None = not loaded yet
         self._lock = threading.Lock()
 
     @staticmethod
@@ -169,14 +169,14 @@ class PlexProvider:
         set_setting(AUTH_KEY, json.dumps({"url": url, "token": token}))
         set_setting(ACCOUNT_KEY, account)
         with self._lock:
-            self._api, self._albums_at = api, 0.0
+            self._api, self._albums_at = api, None
         return account
 
     def disconnect(self) -> None:
         delete_setting(AUTH_KEY)
         delete_setting(ACCOUNT_KEY)
         with self._lock:
-            self._api, self._albums_at = None, 0.0
+            self._api, self._albums_at = None, None
 
     def api(self) -> Any:
         with self._lock:
@@ -190,7 +190,7 @@ class PlexProvider:
     def _all_albums(self) -> list[dict[str, Any]]:
         api = self.api()
         with self._lock:
-            if time.monotonic() - self._albums_at > ALBUM_CACHE_SECONDS:
+            if self._albums_at is None or time.monotonic() - self._albums_at > ALBUM_CACHE_SECONDS:
                 self._albums = api.albums()
                 self._albums_at = time.monotonic()
             return self._albums

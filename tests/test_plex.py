@@ -149,3 +149,10 @@ def test_get_plex_honours_fake_flag(monkeypatch, fake):
     monkeypatch.setattr(plex, "settings", dataclasses.replace(plex.settings, plex_fake=True))
     plex._provider = None
     assert plex.get_plex().status()["mode"] == "fake"
+
+
+def test_albums_load_right_after_boot(server, monkeypatch):
+    """time.monotonic() counts from boot on Linux, so it can be below the cache lifetime."""
+    monkeypatch.setattr(plex.time, "monotonic", lambda: 10.0)
+    server.add_album("Gojira", "Fortitude")
+    assert [a["title"] for a in providers.get_provider("plex").search_albums("Gojira")] == ["Fortitude"]
