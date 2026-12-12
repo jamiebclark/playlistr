@@ -14,13 +14,14 @@ ENV PATH=/app/.venv/bin:$PATH \
     DATA_DIR=/data \
     FASTMCP_HOME=/data/fastmcp
 
-RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /data && chown app /data
-USER app
+COPY --chmod=755 docker/entrypoint.sh /entrypoint.sh
+# Starts as root only to chown /data, then runs as PUID:PGID (see entrypoint.sh).
+ENV PUID=99 PGID=100
 VOLUME /data
 EXPOSE 8080 8081
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
   CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"UI_PORT\", \"8080\")}/api/health', timeout=4)"
 
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-m", "app.main"]

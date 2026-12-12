@@ -35,14 +35,13 @@ The fake catalog has a handful of albums, enough to see matched / needs review /
 
 ## Install on Unraid
 
-1. **Data folder**
-   ```sh
-   mkdir -p /mnt/user/appdata/playlistr && chown 99:100 /mnt/user/appdata/playlistr
-   ```
+1. **Data folder**: `/mnt/user/appdata/playlistr`. The container creates it if needed and, on
+   every start, hands it to `PUID`:`PGID` (default `99`:`100`, Unraid's nobody:users) before
+   dropping to that user, so you don't need to `chown` it.
 2. **YouTube Music auth** (`browser.json`, see below) into that folder.
 3. **GitHub OAuth App** and **`.env`** (see below).
 4. **Run** with [docker-compose.yml](docker-compose.yml) (Compose Manager plugin), or as a plain
-   Docker container with the same image, ports, volume, `--user 99:100` and env vars.
+   Docker container with the same image, ports, volume and env vars.
 5. **Reverse proxy**: expose port **8081 only**, over HTTPS, at `PUBLIC_URL`. Never expose 8080.
 6. **Connect Claude** (see below).
 
@@ -87,6 +86,7 @@ Copy [.env.example](.env.example) to `.env` next to the compose file and fill in
 
 | Variable | |
 |---|---|
+| `PUID` / `PGID` | User and group to run as and own the data folder. Default `99` / `100` |
 | `PUBLIC_URL` | The HTTPS URL your proxy serves port 8081 on, no trailing slash |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | From the OAuth App |
 | `ALLOWED_GITHUB_USERS` | Your GitHub username (comma-separated for more). Anyone else who logs in gets no tools |

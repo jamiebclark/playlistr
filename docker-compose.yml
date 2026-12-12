@@ -5,8 +5,6 @@ services:
     container_name: playlistr
     restart: unless-stopped
     env_file: .env
-    # On Unraid, run as nobody:users so files in appdata have the usual owner.
-    user: "99:100"
     volumes:
       - /mnt/user/appdata/playlistr:/data
     ports:
