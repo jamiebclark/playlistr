@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.2.1 (2026-12-12)
+
+### Bug Fixes
+
+- **docker**: Explain the fixed-user cause when the data dir isn't writable
+  ([`cde51bb`](https://github.com/jamiebclark/playlistr/commit/cde51bb9d3b29249d426c52e23d1faf6595e5ded))
+
+
 ## v0.2.0 (2026-12-12)
 
 ### Features
