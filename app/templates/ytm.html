@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}YouTube Music · Playlistr{% endblock %}
+{% block content %}
+<h1>YouTube Music</h1>
+
+{% if status.mode == "fake" %}
+<p>Using the demo catalog (<code>YTM_FAKE=1</code>); nothing is sent to YouTube Music.</p>
+{% elif status.mode == "saved" %}
+<p>Connected as <strong>{{ status.account or "unknown account" }}</strong>
+  <span class="muted">· saved {{ status.saved_at[:16].replace("T", " ") }} UTC</span></p>
+<form method="post" action="/ytm/disconnect">
+  <button>Disconnect</button>
+  <span class="muted">Forgets the saved login{% if status.file %}; <code>{{ status.file }}</code> is used again{% endif %}.</span>
+</form>
+{% elif status.mode == "file" %}
+<p>Using the login file <code>{{ status.file }}</code>. A login connected below is used instead.</p>
+{% else %}
+<p><strong>Not connected.</strong> Matching and playlists need a YouTube Music login.</p>
+{% endif %}
+
+{% if status.mode != "fake" %}
+<h2>{{ "Reconnect" if status.mode == "saved" else "Connect" }}</h2>
+<ol>
+  <li>In a desktop browser, open <a href="https://music.youtube.com" target="_blank" rel="noopener">music.youtube.com</a>
+    signed in to the account your playlists should go to.</li>
+  <li>Open DevTools (F12) → <strong>Network</strong>, type <code>browse</code> in the filter, and click
+    <strong>Library</strong> in YouTube Music.</li>
+  <li>Pick a <strong>POST</strong> to <code>/youtubei/v1/browse</code> and copy its request headers:
+    <ul>
+      <li>Firefox: right-click → Copy Value → <strong>Copy Request Headers</strong></li>
+      <li>Chrome / Edge: Headers → Request Headers → tick <strong>Raw</strong>, select it all and copy</li>
+    </ul>
+  </li>
+  <li>Paste them here. They need to include <code>cookie:</code> and <code>x-goog-authuser:</code>.</li>
+</ol>
+<form method="post" action="/ytm/connect">
+  <textarea name="headers" rows="10" required spellcheck="false" autocomplete="off"
+            placeholder="POST /youtubei/v1/browse?… HTTP/2&#10;Host: music.youtube.com&#10;…"></textarea>
+  <p><button class="primary" data-busy="Checking with YouTube Music…">Connect</button></p>
+</form>
+<p class="muted">The login is saved in Playlistr's database and acts as your YouTube session, so treat
+  backups of the data folder like a password. It lasts until you sign out of YouTube in that browser.
+  Claude's tools can't read it.</p>
+{% endif %}
+{% endblock %}

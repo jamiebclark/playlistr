@@ -92,3 +92,13 @@ class EntryTrack(SQLModel, table=True):
     position: int
     video_id: str
     set_video_id: str | None = None
+
+
+class AppSetting(SQLModel, table=True):
+    """Key/value settings saved from the web UI (e.g. the YouTube Music login)."""
+
+    __tablename__ = "app_setting"
+
+    key: str = Field(primary_key=True)
+    value: str
+    updated_at: datetime = Field(default_factory=utcnow)

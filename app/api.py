@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import service
-from .config import settings
 from .service import NotFound, ServiceError
 from .ytm import YTMError
 
@@ -81,6 +80,10 @@ class BuildIn(BaseModel):
     title: str | None = None
 
 
+class YTMConnectIn(BaseModel):
+    headers: str = Field(description="Request headers copied from a logged-in music.youtube.com tab")
+
+
 def _dump(entries: list[EntryIn]) -> list[dict[str, Any]]:
     return [e.model_dump() for e in entries]
 
@@ -89,9 +92,7 @@ def _dump(entries: list[EntryIn]) -> list[dict[str, Any]]:
 def health() -> dict[str, Any]:
     return {
         "ok": True,
-        "ytm": "fake" if settings.ytm_fake else (
-            "auth file present" if settings.resolved_ytm_auth_file.exists() else "auth file missing"
-        ),
+        "ytm": service.ytm_status()["mode"],
     }
 
 
@@ -165,3 +166,18 @@ def rematch_entry(entry_id: int, body: RematchIn) -> dict[str, Any]:
 @router.get("/overlap")
 def overlap(year: int | None = None, min_lists: int = 2) -> list[dict[str, Any]]:
     return service.overlap(year=year, min_lists=min_lists)
+
+
+@router.get("/ytm")
+def ytm_status() -> dict[str, Any]:
+    return service.ytm_status()
+
+
+@router.put("/ytm")
+def connect_ytm(body: YTMConnectIn) -> dict[str, Any]:
+    return service.connect_ytm(body.headers)
+
+
+@router.delete("/ytm")
+def disconnect_ytm() -> dict[str, Any]:
+    return service.disconnect_ytm()

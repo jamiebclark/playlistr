@@ -1,6 +1,8 @@
 """One-off check against a real YouTube Music account (SPEC §11's manual smoke test).
 
-    uv run python scripts/ytm_smoke.py path/to/browser.json [--keep]
+    uv run python scripts/ytm_smoke.py [path/to/browser.json] [--keep]
+
+Without a path it uses the login saved on the web UI's YouTube Music page (or DATA_DIR/browser.json).
 
 Creates a private playlist named "playlistr smoke test", runs the app's real flow on it
 (match, build, late add into rank position, ignore, rematch) using a throwaway database,
@@ -55,11 +57,16 @@ def album_order(client: ytm.RealYTM, pid: str, lst: dict) -> list[int | None]:
 
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if not args:
+    if "--help" in sys.argv:
         print(__doc__)
         return 2
     keep = "--keep" in sys.argv
-    client = ytm.RealYTM(args[0])
+    # Load the app's login before switching to the throwaway database below.
+    client = ytm.RealYTM(args[0]) if args else ytm.get_ytm()
+    if not isinstance(client, ytm.RealYTM):
+        print("YTM_FAKE=1 is set; this script needs the real YouTube Music.")
+        return 2
+    print("Logged in as", client.account_name())
     ytm.set_ytm(client)
     db.set_engine(db.make_engine(f"sqlite:///{Path(tempfile.mkdtemp()) / 'smoke.db'}"))
 

@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from sqlmodel import Session, col, func, select
 
+from . import db
 from .config import settings
 from .db import session_scope
 from .matching import rank_candidates
@@ -25,7 +26,16 @@ from .models import (
     Source,
     utcnow,
 )
-from .ytm import YTMError, album_video_ids, get_ytm
+from .ytm import (
+    ACCOUNT_KEY,
+    AUTH_KEY,
+    RealYTM,
+    YTMError,
+    album_video_ids,
+    browser_auth_from_headers,
+    get_ytm,
+    set_ytm,
+)
 
 # One playlist mutation at a time; YTM ordering gets weird with concurrent edits.
 _playlist_lock = threading.Lock()
@@ -710,3 +720,49 @@ def overlap(year: int | None = None, min_lists: int = 2) -> list[dict[str, Any]]
         rows = [g for g in groups.values() if len(g["lists"]) >= min_lists]
         rows.sort(key=lambda g: len(g["lists"]), reverse=True)
         return rows
+
+
+# ---------------------------------------------------------------- YouTube Music login
+
+
+def ytm_status() -> dict[str, Any]:
+    """Where the YouTube Music login comes from. Never includes the login itself.
+
+    `file` is the browser.json fallback, if there is one.
+    """
+    path = settings.resolved_ytm_auth_file
+    out: dict[str, Any] = {"mode": "missing", "account": None, "saved_at": None,
+                           "file": str(path) if path.exists() else None}
+    if settings.ytm_fake:
+        out.update(mode="fake", account="demo catalog (YTM_FAKE=1)")
+    elif saved := db.get_setting(AUTH_KEY):
+        account = db.get_setting(ACCOUNT_KEY)
+        out.update(mode="saved", account=account.value if account else None,
+                   saved_at=saved.updated_at.isoformat())
+    elif out["file"]:
+        out["mode"] = "file"
+    return out
+
+
+def connect_ytm(headers_raw: str) -> dict[str, Any]:
+    """Check pasted request headers against YouTube Music, then save and start using them."""
+    if settings.ytm_fake:
+        raise ServiceError("YTM_FAKE=1 is set, so the real YouTube Music isn't used.")
+    try:
+        auth = browser_auth_from_headers(headers_raw)
+        client = RealYTM(auth, delay=settings.ytm_request_delay)
+        account = client.account_name()
+    except YTMError as exc:  # bad paste or rejected login: the user's input, not an outage
+        raise ServiceError(str(exc)) from exc
+    db.set_setting(AUTH_KEY, auth)
+    db.set_setting(ACCOUNT_KEY, account)
+    set_ytm(client)
+    return ytm_status()
+
+
+def disconnect_ytm() -> dict[str, Any]:
+    """Forget the saved login (a browser.json file, if any, is used again)."""
+    db.delete_setting(AUTH_KEY)
+    db.delete_setting(ACCOUNT_KEY)
+    set_ytm(None)
+    return ytm_status()

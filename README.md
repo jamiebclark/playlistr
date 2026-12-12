@@ -38,37 +38,33 @@ The fake catalog has a handful of albums, enough to see matched / needs review /
 1. **Data folder**: `/mnt/user/appdata/playlistr`. The container creates it if needed and, on
    every start, hands it to `PUID`:`PGID` (default `99`:`100`, Unraid's nobody:users) before
    dropping to that user, so you don't need to `chown` it.
-2. **YouTube Music auth** (`browser.json`, see below) into that folder.
-3. **GitHub OAuth App** and **`.env`** (see below).
-4. **Run** with [docker-compose.yml](docker-compose.yml) (Compose Manager plugin), or as a plain
+2. **GitHub OAuth App** and **`.env`** (see below).
+3. **Run** with [docker-compose.yml](docker-compose.yml) (Compose Manager plugin), or as a plain
    Docker container with the same image, ports, volume and env vars.
+4. **Connect YouTube Music** from the web UI (see below).
 5. **Reverse proxy**: expose port **8081 only**, over HTTPS, at `PUBLIC_URL`. Never expose 8080.
 6. **Connect Claude** (see below).
 
-### YouTube Music auth (`browser.json`)
+### Connect YouTube Music
 
-This uses ytmusicapi's browser-header auth. It acts as your logged-in YouTube Music web session and
-lasts roughly two years unless you log out of that browser session. (ytmusicapi labels it
-deprecated in favour of OAuth, but OAuth now needs your own Google Cloud client; browser auth
-still works.)
+Open the web UI's **YouTube Music** page (`http://<unraid-ip>:8080/ytm`) and follow the steps
+there: copy the request headers of a `/youtubei/v1/browse` request from a browser tab where you're
+signed in to music.youtube.com, and paste them in. Playlistr checks them with YouTube, shows which
+account they belong to, saves them in its database and uses them straight away.
 
-1. Open https://music.youtube.com in a browser where you're logged in, open DevTools → Network.
-2. Click around (e.g. open your Library) and find a **POST** request to `music.youtube.com/youtubei/v1/browse`.
-3. Copy its **request headers** (Firefox: right-click → Copy → Copy Request Headers; Chrome:
-   select the request, Headers → Request Headers, "view source", copy).
-4. Run, paste the headers, then press Enter and Ctrl-D (Ctrl-Z Enter on Windows):
-   ```sh
-   docker exec -it playlistr ytmusicapi browser --file /data/browser.json
-   ```
-   or locally with `uvx ytmusicapi browser --file browser.json` and copy the file into the data folder.
+This is ytmusicapi's browser-header auth: it acts as your signed-in web session and lasts until you
+sign out of YouTube in that browser (roughly two years otherwise). Treat backups of the data folder
+like a password. Claude's tools can't read or change it. (ytmusicapi labels browser auth deprecated
+in favour of OAuth, but OAuth now needs your own Google Cloud client; browser auth still works.)
 
-Then restart the container. `GET /api/health` reports whether the file was found.
+A `browser.json` made with `ytmusicapi browser --file /data/browser.json` still works too; a login
+saved on the page takes precedence. `GET /api/health` reports which one is in use.
 
 **Check it works** (creates a temporary private playlist, runs match → build → late add →
 ignore → rematch on it, then deletes it):
 
 ```sh
-docker exec -it playlistr python scripts/ytm_smoke.py /data/browser.json
+docker exec -it -u 99:100 playlistr python scripts/ytm_smoke.py
 ```
 
 ### GitHub OAuth App
@@ -124,6 +120,7 @@ then `build_playlist`. Later: "ignore #14, keep #3 and #22".
 - **New list**: paste `rank. Artist - Album` lines; works without Claude.
 - **Sources**: per-site kept rate (kept ÷ (kept + ignored)) and notes.
 - **Overlap**: albums that appear on several lists.
+- **YouTube Music**: connect, check or replace the YouTube Music login.
 
 JSON API docs at `/api/docs`.
 

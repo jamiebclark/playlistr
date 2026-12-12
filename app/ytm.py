@@ -7,11 +7,13 @@ without a YouTube account, and so a library change only touches one file.
 from __future__ import annotations
 
 import itertools
+import json
 import threading
 import time
 from typing import Any, Protocol
 
 from .config import settings
+from .db import get_setting
 
 
 class YTMError(RuntimeError):
@@ -38,11 +40,36 @@ def album_video_ids(album: dict[str, Any]) -> list[str]:
     return out
 
 
+def browser_auth_from_headers(headers_raw: str) -> str:
+    """Request headers copied from the browser -> ytmusicapi browser auth (a JSON string)."""
+    from ytmusicapi import setup
+
+    # Form posts use CRLF; a trailing \r would end up inside the cookie value.
+    raw = headers_raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw:
+        raise YTMError("Paste the request headers first.")
+    try:
+        auth = setup(headers_raw=raw)
+    except Exception as exc:  # noqa: BLE001  (ytmusicapi raises several types)
+        raise YTMError(str(exc)) from exc
+    # Without it ytmusicapi takes the headers for an OAuth token and fails confusingly.
+    if "SAPISIDHASH" not in str(json.loads(auth).get("authorization", "")):
+        raise YTMError(
+            "The headers have no 'authorization: SAPISIDHASH …' line. Copy them from a POST to "
+            "/youtubei/v1/browse while signed in to music.youtube.com."
+        )
+    return auth
+
+
 class RealYTM:
-    def __init__(self, auth_file: str, delay: float = 0.4) -> None:
+    def __init__(self, auth: str, delay: float = 0.4) -> None:
+        """`auth` is a browser.json path or its contents as a JSON string."""
         from ytmusicapi import YTMusic
 
-        self._yt = YTMusic(auth_file)
+        try:
+            self._yt = YTMusic(auth)
+        except Exception as exc:  # noqa: BLE001
+            raise YTMError(f"Couldn't load the YouTube Music login: {exc}") from exc
         self._delay = delay
         self._lock = threading.Lock()
         self._last = 0.0
@@ -53,6 +80,20 @@ class RealYTM:
             if wait > 0:
                 time.sleep(wait)
             self._last = time.monotonic()
+
+    def account_name(self) -> str:
+        """Who the login belongs to; fails if YouTube doesn't accept it."""
+        self._throttle()
+        try:
+            info = self._yt.get_account_info()
+        except Exception as exc:  # noqa: BLE001  (signed out: the account header is missing)
+            raise YTMError(
+                "YouTube Music didn't accept this login. Copy fresh headers from a tab where "
+                "you're signed in to music.youtube.com."
+            ) from exc
+        name = info.get("accountName") or ""
+        handle = info.get("channelHandle") or ""
+        return f"{name} ({handle})" if name and handle else name or handle or "unknown account"
 
     def search_albums(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         self._throttle()
@@ -210,24 +251,33 @@ _client: YTMClient | None = None
 _client_lock = threading.Lock()
 
 
+# Where the login saved from the web UI lives (app_setting table).
+AUTH_KEY = "ytm_auth"
+ACCOUNT_KEY = "ytm_account"
+
+
 def get_ytm() -> YTMClient:
+    """The login saved in the web UI wins over the browser.json file."""
     global _client
     with _client_lock:
         if _client is None:
             if settings.ytm_fake:
                 _client = FakeYTM.demo()
+            elif saved := get_setting(AUTH_KEY):
+                _client = RealYTM(saved.value, delay=settings.ytm_request_delay)
             else:
                 path = settings.resolved_ytm_auth_file
                 if not path.exists():
                     raise YTMError(
-                        f"YouTube Music auth file not found at {path}. "
-                        "Create it with `ytmusicapi browser` (see README)."
+                        "YouTube Music isn't connected. Paste your request headers on the "
+                        "web UI's YouTube Music page (see README)."
                     )
                 _client = RealYTM(str(path), delay=settings.ytm_request_delay)
         return _client
 
 
 def set_ytm(client: YTMClient | None) -> None:
-    """Used by tests."""
+    """Swap the client (None = load it again on next use). Also used by tests."""
     global _client
-    _client = client
+    with _client_lock:
+        _client = client

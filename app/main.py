@@ -12,7 +12,7 @@ import os
 import uvicorn
 from fastapi import FastAPI
 
-from . import api, ui
+from . import api, service, ui
 from .config import settings
 from .db import get_engine
 
@@ -53,11 +53,14 @@ async def serve() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     check_data_dir()
     get_engine()  # create the tables up front
-    if settings.ytm_fake:
+    ytm = service.ytm_status()
+    if ytm["mode"] == "fake":
         log.warning("YTM_FAKE=1: using the in-memory fake YouTube Music (nothing is saved to YTM)")
-    elif not settings.resolved_ytm_auth_file.exists():
-        log.warning("No YouTube Music auth at %s; matching will fail until it exists (see README)",
-                    settings.resolved_ytm_auth_file)
+    elif ytm["mode"] == "missing":
+        log.warning("YouTube Music isn't connected; paste your request headers on the web UI's "
+                    "YouTube Music page (:%s/ytm)", settings.ui_port)
+    else:
+        log.info("YouTube Music login: %s", ytm.get("account") or ytm.get("file"))
 
     host = os.environ.get("HOST", "0.0.0.0")
     servers = [uvicorn.Server(uvicorn.Config(create_ui_app(), host=host, port=settings.ui_port))]

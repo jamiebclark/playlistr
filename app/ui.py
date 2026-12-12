@@ -199,3 +199,28 @@ def overlap(request: Request, year: str | None = None, min_lists: int = 2):
         "rows": service.overlap(year=year_i, min_lists=min_lists),
         "year": year_i, "min_lists": min_lists,
     })
+
+
+# ---------------------------------------------------------------- YouTube Music login
+
+
+@router.get("/ytm", response_class=HTMLResponse)
+def ytm_page(request: Request, msg: str | None = None, err: str | None = None):
+    return templates.TemplateResponse(request, "ytm.html", {
+        "status": service.ytm_status(), "msg": msg, "err": err,
+    })
+
+
+@router.post("/ytm/connect")
+def ytm_connect(headers: str = Form("")):
+    try:
+        status = service.connect_ytm(headers)
+    except ServiceError as exc:
+        return _redirect("/ytm", err=str(exc))
+    return _redirect("/ytm", msg=f"Connected as {status['account']}.")
+
+
+@router.post("/ytm/disconnect")
+def ytm_disconnect():
+    service.disconnect_ytm()
+    return _redirect("/ytm", msg="Disconnected.")
