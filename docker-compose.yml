@@ -8,6 +8,7 @@ services:
     volumes:
       - /mnt/user/appdata/playlistr:/data
     ports:
+      # "host:container". If a host port is taken, change only the left number.
       # Web UI + /api: LAN only. It has no auth and can edit your YouTube Music account.
       - "8080:8080"
       # MCP + OAuth: point your reverse proxy here. The only port to expose publicly.

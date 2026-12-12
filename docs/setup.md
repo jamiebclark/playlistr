@@ -1,0 +1,202 @@
+# Setting up Playlistr
+
+This guide installs Playlistr on an Unraid server (any Docker host works the same way) and
+connects it to YouTube Music and to Claude. Each step ends with a check, so you know it worked
+before moving on. If a check fails, see [troubleshooting.md](troubleshooting.md).
+
+You'll need:
+
+- A YouTube Music account (a Premium subscription isn't required).
+- A GitHub account (Claude signs in to Playlistr with it).
+- A domain you control and a reverse proxy that can serve it over HTTPS (Nginx Proxy Manager,
+  SWAG, Caddy, Traefik or a Cloudflare Tunnel).
+
+## How the pieces fit
+
+Playlistr runs as one container with two ports:
+
+| Container port | Serves | Who reaches it |
+|---|---|---|
+| 8080 | Web UI and JSON API (`/api`). **No login.** | Your home network only |
+| 8081 | Claude's connection (`/mcp`) and its GitHub login pages | The internet, through your reverse proxy |
+
+Never expose 8080 to the internet: anyone who reached it could change your lists and your YouTube
+Music playlists.
+
+Everything Playlistr stores (its SQLite database, your YouTube Music login, Claude's login state)
+lives in one folder, mounted at `/data` inside the container.
+
+## 1. Pick a hostname
+
+Choose the public address Claude will use, e.g. `https://playlistr.example.com`. This is your
+`PUBLIC_URL`. Point its DNS at your reverse proxy now. You'll need the exact URL in steps 2 and 3.
+
+## 2. Create a GitHub OAuth App
+
+GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App**:
+
+| Field | Value |
+|---|---|
+| Application name | Playlistr (anything) |
+| Homepage URL | your `PUBLIC_URL` |
+| Authorization callback URL | `PUBLIC_URL/auth/callback`, e.g. `https://playlistr.example.com/auth/callback` |
+
+Leave "Enable Device Flow" off. After registering, copy the **Client ID**, then click **Generate a
+new client secret** and copy it immediately (GitHub only shows it once).
+
+## 3. Write `.env`
+
+Make a folder for the stack (the Compose Manager plugin makes one per stack) and put
+[docker-compose.yml](../docker-compose.yml) and a `.env` file in it. Start from
+[.env.example](../.env.example). The values you must set:
+
+```env
+MCP_AUTH=github
+PUBLIC_URL=https://playlistr.example.com
+GITHUB_CLIENT_ID=Ov23li...
+GITHUB_CLIENT_SECRET=...
+ALLOWED_GITHUB_USERS=your-github-username
+JWT_SIGNING_KEY=...
+```
+
+- `PUBLIC_URL`: exactly the address from step 1, `https://`, no trailing slash, no `/mcp`.
+- `ALLOWED_GITHUB_USERS`: comma-separated GitHub usernames allowed to use the tools. Anyone else
+  can get through the GitHub login but gets no tools.
+- `JWT_SIGNING_KEY`: a long random string that signs Claude's tokens. Generate one with
+  `python -c "import secrets; print(secrets.token_urlsafe(48))"` and keep it: changing it
+  signs Claude out.
+
+Optional settings (the defaults are fine):
+
+| Variable | Default | Change it when |
+|---|---|---|
+| `PUID` / `PGID` | `99` / `100` | You want the data folder owned by another user (99:100 is Unraid's nobody:users) |
+| `PLAYLIST_PRIVACY` | `PRIVATE` | You want `UNLISTED` (shareable by link) or `PUBLIC` playlists |
+| `AUTO_MATCH_THRESHOLD` | `85` | Too many wrong albums are matched automatically (raise it) |
+| `REVIEW_THRESHOLD` | `60` | Real albums end up as "no match" (lower it) |
+| `YTM_REQUEST_DELAY` | `0.4` | YouTube Music starts rate-limiting you (raise it, in seconds) |
+| `YTM_FAKE` | `0` | `1` uses a small demo catalog instead of YouTube Music |
+
+Leave `DATA_DIR`, `YTM_AUTH_FILE`, `FASTMCP_HOME`, `UI_PORT` and `MCP_PORT` alone: they're paths and
+ports *inside* the container.
+
+`.env` holds secrets. Don't commit it or paste it anywhere.
+
+## 4. Start the container
+
+The compose file maps the container's ports to the same numbers on the host and mounts
+`/mnt/user/appdata/playlistr` as `/data`:
+
+```yaml
+    volumes:
+      - /mnt/user/appdata/playlistr:/data
+    ports:
+      - "8080:8080"   # web UI: http://<server-ip>:8080
+      - "8081:8081"   # Claude: point the reverse proxy here
+```
+
+If 8080 or 8081 is already used by another container, change only the **left** number, e.g.
+`"8280:8080"` and `"8281:8081"`, and use those host ports below.
+
+Don't add a `user:` line: the container starts as root only long enough to give the data folder to
+`PUID`:`PGID`, then runs as that user. You don't need to create or `chown` the folder.
+
+Start it:
+
+```sh
+docker compose up -d
+docker logs --tail 20 playlistr
+```
+
+In Compose Manager: **Compose Up**.
+
+**Check:** the log ends with `Uvicorn running on http://0.0.0.0:8080` and `...:8081`, and
+`http://<server-ip>:8080` shows the Playlistr web UI. If the container stops instead, the last log
+line says why.
+
+## 5. Connect YouTube Music
+
+Open `http://<server-ip>:8080/ytm` (the **YouTube Music** link in the menu) and follow the steps
+on the page:
+
+1. In a desktop browser, open [music.youtube.com](https://music.youtube.com) signed in to the
+   account your playlists should go to.
+2. Open DevTools (F12) → **Network**, type `browse` in the filter box, and click **Library**.
+3. Pick a **POST** request to `/youtubei/v1/browse` and copy its request headers:
+   - Firefox: right-click → **Copy Value → Copy Request Headers**.
+   - Chrome / Edge: **Headers** → **Request Headers** → tick **Raw**, select it all and copy.
+4. Paste them into the box and click **Connect**.
+
+Playlistr checks the headers with YouTube before saving them. Nothing is saved if they're wrong.
+
+**Check:** the page says **Connected as \<your account\>**. Then run the end-to-end test, which
+builds a temporary private playlist, adds, reorders and removes albums in it, and deletes it:
+
+```sh
+docker exec -it -u 99:100 playlistr python scripts/ytm_smoke.py
+```
+
+It should finish with `ALL PASSED`.
+
+About this login: it's your signed-in browser session, not a password. It lasts until you sign
+out of YouTube in that browser (roughly two years otherwise), and anyone with a copy of the data
+folder could use it. Claude's tools can never read it. If your Google account has several
+channels, copy the headers while the right one is selected.
+
+## 6. Set up the reverse proxy
+
+Proxy the **whole host** `PUBLIC_URL` to `http://<server-ip>:8081` (plain HTTP, the host port from
+step 4). Don't proxy just `/mcp`: the login pages (`/.well-known/...`, `/authorize`, `/token`,
+`/register`, `/auth/callback`) live next to it. It must be served on port 443 with a valid
+certificate.
+
+Don't put another login (a proxy access list, Cloudflare Access) in front of this host: Claude
+can't get through it. Playlistr's own GitHub login protects it.
+
+**Check:** open these in a browser:
+
+| URL | Expected |
+|---|---|
+| `PUBLIC_URL/.well-known/oauth-authorization-server` | JSON that mentions your `PUBLIC_URL` |
+| `PUBLIC_URL/mcp` | An error with status 401 (a login is required, which is correct) |
+| `PUBLIC_URL/` | "Not Found" (nothing lives there, which is also correct) |
+
+If the JSON mentions a different address, `PUBLIC_URL` in `.env` is wrong or the container
+wasn't recreated after you changed it (see troubleshooting).
+
+## 7. Connect Claude
+
+**claude.ai** (and the Claude apps): **Customize → Connectors → Add custom connector**, URL
+`PUBLIC_URL/mcp`. You'll be sent to GitHub to sign in, then to Playlistr's consent page.
+
+**Claude Code:**
+
+```sh
+claude mcp add --transport http playlistr https://playlistr.example.com/mcp
+```
+
+Then restart Claude Code (it loads MCP servers at startup), run `/mcp`, pick **playlistr** and
+choose **Authenticate**.
+
+**Check:** ask Claude "list my Playlistr sources". An empty list (on a fresh install) means it
+works. Then go to [usage.md](usage.md).
+
+## Updating
+
+Releases are published as `ghcr.io/jamiebclark/playlistr:latest` and as `:X.Y.Z` / `:X.Y`
+(see the [changelog](../CHANGELOG.md)). To update:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+To stay on a version, replace `latest` in the compose file with e.g. `0.4`.
+
+After editing `.env`, run `docker compose up -d --force-recreate` (or Compose Down, then Up). A
+plain restart keeps the old values.
+
+## Backups
+
+Back up `/mnt/user/appdata/playlistr` (the Appdata Backup plugin covers it). It holds the database
+(`bestof.db`), your YouTube Music login and Claude's login state, so keep the backups private.
+To copy the database by hand, stop the container first or copy all of `bestof.db*` together.
