@@ -33,9 +33,25 @@ def create_mcp_app():
     return create_mcp().http_app(path="/mcp")
 
 
+def check_data_dir() -> None:
+    """Fail with a readable message instead of SQLite's "unable to open database file"."""
+    d = settings.data_dir
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise SystemExit(f"Can't create DATA_DIR {d}: {exc}") from exc
+    if not os.access(d, os.W_OK | os.X_OK):
+        who = f"uid {os.getuid()}, gid {os.getgid()}" if hasattr(os, "getuid") else "this user"
+        raise SystemExit(
+            f"DATA_DIR {d} isn't writable by {who}. On Unraid: "
+            f"chown -R 99:100 /mnt/user/appdata/playlistr (the folder mounted at {d})"
+        )
+
+
 async def serve() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    get_engine()  # create the data dir and tables up front
+    check_data_dir()
+    get_engine()  # create the tables up front
     if settings.ytm_fake:
         log.warning("YTM_FAKE=1: using the in-memory fake YouTube Music (nothing is saved to YTM)")
     elif not settings.resolved_ytm_auth_file.exists():

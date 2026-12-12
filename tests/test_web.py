@@ -107,3 +107,16 @@ def test_ui_row_actions(client):
     src = client.get("/api/sources").json()[0]
     r = client.post(f"/sources/{src['id']}", data={"notes": "solid", "domain": src["domain"]})
     assert "saved" in r.text and 'value="solid"' in r.text
+
+
+def test_unwritable_data_dir_fails_clearly(tmp_path, monkeypatch):
+    import dataclasses
+
+    from app import main
+
+    monkeypatch.setattr(main, "settings", dataclasses.replace(main.settings, data_dir=tmp_path))
+    main.check_data_dir()  # writable: fine
+
+    monkeypatch.setattr(main.os, "access", lambda *a: False)
+    with pytest.raises(SystemExit, match="isn't writable"):
+        main.check_data_dir()
