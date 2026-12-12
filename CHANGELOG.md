@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.4.0 (2026-12-12)
+
+### Features
+
+- Keep, ignore or accept many albums at once
+  ([`e0e6160`](https://github.com/jamiebclark/playlistr/commit/e0e616082b187aac277dc8a898a435cb22a7d162))
+
+
 ## v0.3.1 (2026-12-12)
 
 ### Bug Fixes
