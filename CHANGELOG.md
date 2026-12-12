@@ -2,6 +2,23 @@
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-12)
+
+### Features
+
+- Setup page for the music services, and choosing Plex libraries
+  ([#2](https://github.com/jamiebclark/playlistr/pull/2),
+  [`e70bed4`](https://github.com/jamiebclark/playlistr/commit/e70bed4b2c8043efb1bba57ab907100e54cc5105))
+
+- **plex**: Choose which music libraries are searched
+  ([#2](https://github.com/jamiebclark/playlistr/pull/2),
+  [`e70bed4`](https://github.com/jamiebclark/playlistr/commit/e70bed4b2c8043efb1bba57ab907100e54cc5105))
+
+- **ui**: Group the music service pages under one Setup page
+  ([#2](https://github.com/jamiebclark/playlistr/pull/2),
+  [`e70bed4`](https://github.com/jamiebclark/playlistr/commit/e70bed4b2c8043efb1bba57ab907100e54cc5105))
+
+
 ## v0.5.0 (2026-12-12)
 
 ### Bug Fixes
