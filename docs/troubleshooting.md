@@ -123,7 +123,7 @@ keep the `/data` volume mapped.
 ### "YouTube Music isn't connected"
 
 Connect it on the web UI's YouTube Music page (`http://<server-ip>:8080/ytm`), see
-[setup.md](setup.md#5-connect-youtube-music).
+[setup.md](setup.md#youtube-music).
 
 ### "The headers have no 'authorization: SAPISIDHASH …' line"
 
@@ -151,6 +151,60 @@ headers. Switch to the right one in YouTube Music, copy the headers again and re
 Raise `YTM_REQUEST_DELAY` (seconds between requests, default `0.4`) and recreate the container.
 Entries that failed stay pending, so press **Match pending** again.
 
+## Spotify
+
+### Spotify says "INVALID_CLIENT: Invalid redirect URI"
+
+The app in the Spotify dashboard doesn't list the exact redirect URI the Spotify page shows (by
+default `http://127.0.0.1:8080/spotify/callback`). Add it under **Redirect URIs**, save, and try
+again. `localhost` isn't accepted; use `127.0.0.1`.
+
+### After approving, the browser shows "This site can't be reached"
+
+Expected when Playlistr isn't on the computer you're using: Spotify sends you to `127.0.0.1`.
+Copy the whole address from the address bar (it has `?code=…&state=…`) into **Finish
+connecting** on the Spotify page.
+
+### "That address is from an older login attempt"
+
+You clicked **Continue to Spotify** again after the address was made, or pasted an old one. Start
+again from **Continue to Spotify** and paste the newest address. Each one works once.
+
+### "Spotify isn't connected" or "The Spotify login stopped working"
+
+Connect (again) on the Spotify page. A login stops working if you remove the app's access under
+your Spotify account's **Manage apps**, or delete the app in the dashboard.
+
+### 403 errors from Spotify for another user
+
+Spotify apps in the Personal tier work only for their owner (who needs Premium) and up to five
+users added under **User Management** in the dashboard. Add the account there.
+
+## Plex
+
+### "Couldn't reach Plex at …"
+
+The URL must be reachable from inside the container: use the server's IP and port
+(`http://192.168.1.10:32400`), not `localhost`. If Plex requires secure connections, use its
+`https://…plex.direct:32400` address or set **Secure connections** to *Preferred* in Plex.
+
+### "That server has no music library"
+
+The server has no library of type Music, or `PLEX_LIBRARIES` names ones that don't exist (it
+compares names, ignoring case).
+
+### An album I own shows as "not in library"
+
+The album list is refreshed every five minutes, so wait if you just added it. Otherwise the tags
+differ too much from the list's spelling: use **other matches** → search with your own words, or
+paste its id (the number after `/library/metadata/` in the album's address in Plex Web).
+
+## Upgrading to multi-service versions
+
+The first start of a version with Spotify and Plex support converts the database in place: each
+album's YouTube Music match, playlist and kept/ignored status carry over. Back up the data folder
+before updating if you want to be able to go back to the older image.
+
 ## Lists and matching
 
 ### Claude can't read the list's web page (403 Forbidden)
@@ -167,7 +221,7 @@ on the Lists page. Delete it first if you really want to start over.
 
 Common with self-titled albums and deluxe editions. On the list page open **other matches** and
 pick the right one with **Use**, or search with your own words. If the album is already in the
-playlist it's swapped in place. If it's simply not on YouTube Music (some Bandcamp-only
+playlist it's swapped in place. If it's simply not on that service (some Bandcamp-only
 releases), leave it as no match or ignore it.
 
 ### "its match is only a guess; accept it (matched) or rematch first"
@@ -178,3 +232,4 @@ it (or pick the right one) before keeping it.
 ### An album I accepted or un-ignored isn't in the playlist
 
 Accepting doesn't add tracks by itself. Press **Update playlist** (or ask Claude to build it).
+Each service has its own playlist, so update it on each tab you use.

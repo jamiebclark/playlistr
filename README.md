@@ -1,23 +1,27 @@
 # Playlistr
 
-Turn year-end "best of" album lists into YouTube Music playlists for previewing, then keep track
-of which albums you kept or skipped so you can see which sites are worth following.
+Turn year-end "best of" album lists into playlists for previewing, on YouTube Music, Spotify or
+Plex, then keep track of which albums you kept or skipped so you can see which sites are worth
+following.
 
-Give Claude a list's URL and it reads the article, imports the albums, matches them on YouTube
-Music and builds a private playlist in rank order. While you listen, tell it what to keep or
+Give Claude a list's URL and it reads the article, imports the albums, matches them on your music
+service and builds a private playlist in rank order. While you listen, tell it what to keep or
 ignore. A plain web UI does everything without Claude too.
+
+Connect one service or several. Each list can be matched and built on each of them separately;
+on Plex it's matched against your own library, so you also see which albums you don't have yet.
 
 ```
 Claude ──HTTPS──> reverse proxy ──> :8081  /mcp + GitHub login   (public)
 Home network browser ────────────> :8080  web UI + /api           (LAN only, no login)
                                      │
-                     SQLite in /data · YouTube Music via ytmusicapi
+      SQLite in /data · YouTube Music (ytmusicapi) · Spotify Web API · Plex server
 ```
 
 ## Documentation
 
-- **[Setup](docs/setup.md)**: install on Unraid (or any Docker host), connect YouTube Music and
-  Claude, update and back up.
+- **[Setup](docs/setup.md)**: install on Unraid (or any Docker host), connect YouTube Music,
+  Spotify and/or Plex and Claude, update and back up.
 - **[Usage](docs/usage.md)**: the workflow, what the statuses mean, things to say to Claude, and
   the web UI.
 - **[Troubleshooting](docs/troubleshooting.md)**: symptoms, causes and fixes.
@@ -26,7 +30,7 @@ Home network browser ────────────> :8080  web UI + /api 
 ## Quick try (no accounts needed)
 
 ```sh
-docker run --rm -p 8080:8080 -e YTM_FAKE=1 -e MCP_AUTH=none ghcr.io/jamiebclark/playlistr
+docker run --rm -p 8080:8080 -e YTM_FAKE=1 -e SPOTIFY_FAKE=1 -e PLEX_FAKE=1 -e MCP_AUTH=none ghcr.io/jamiebclark/playlistr
 ```
 
 Open http://localhost:8080, click **New list** and paste:
@@ -37,13 +41,14 @@ Open http://localhost:8080, click **New list** and paste:
 3. Gojira - Ascension
 ```
 
-Then **Match pending** and **Build playlist**. The demo catalog has a handful of albums, enough to
-see matched, needs review and no match.
+Then **Match pending** and **Build playlist**, and switch between the YouTube Music, Spotify and
+Plex tabs. Each demo catalog has a handful of albums, enough to see matched, needs review and
+no match.
 
 ## Status
 
 Phase 1 of [SPEC.md](SPEC.md) is built and in use: importing, matching and building playlists
-work against a real YouTube Music account. Still to come:
+work against a real YouTube Music account. Spotify and Plex use the same flow. Still to come:
 
 - Phase 2: per-source trends by year, CSV/JSON export.
 - Phase 3: send kept albums to Lidarr.
@@ -59,11 +64,13 @@ YTM_FAKE=1 MCP_AUTH=none DATA_DIR=./data uv run python -m app.main
 ```
 
 All logic lives in `app/service.py`; `api.py`, `ui.py` and `mcp_server.py` are thin adapters over
-it. Everything YouTube Music-specific is in `app/ytm.py`. Tests run against an in-memory fake
-YouTube Music (`FakeYTM`), with no network.
+it. Each music service sits behind the `Provider` interface in `app/providers.py`; the
+service-specific code is in `app/ytm.py`, `app/spotify.py` and `app/plex.py`. Tests run with no
+network, against in-memory fakes (`FakeYTM`, `FakeProvider`, a stub Spotify API and a stub Plex
+server).
 
 `scripts/ytm_smoke.py` checks the real YouTube Music integration end to end on a temporary
-playlist (see [setup](docs/setup.md#5-connect-youtube-music)).
+playlist (see [setup](docs/setup.md#youtube-music)).
 
 ### Commits and releases
 

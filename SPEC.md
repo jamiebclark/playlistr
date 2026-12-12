@@ -38,8 +38,12 @@ app/
   config.py      env settings (dataclass, no extra deps)
   models.py      SQLModel tables
   db.py          engine (WAL, foreign_keys=ON), session_scope()
-  matching.py    normalize + score YTM album search results
+  matching.py    normalize + score album search results (any provider)
+  errors.py      ProviderError, the base of each service's error
+  providers.py   Provider protocol, YTMProvider adapter, FakeProvider, registry/default
   ytm.py         YTMClient protocol, RealYTM (ytmusicapi), FakeYTM (tests / YTM_FAKE=1)
+  spotify.py     Spotify Web API client + PKCE login (httpx), SpotifyProvider
+  plex.py        Plex server calls (plexapi), PlexProvider
   service.py     all business logic; returns plain JSON-serializable dicts
   api.py         FastAPI router /api/* -> service
   ui.py          Jinja/HTMX routes -> service
@@ -55,20 +59,30 @@ Rule: **service.py is the only place with logic.** api.py, ui.py and mcp_server.
 ## 4. Data model
 
 ```
-source       id, name (unique, case-insensitive), domain, notes, created_at
-bestof_list  id, source_id, title, year, url (unique), ytm_playlist_id, notes, created_at
-entry        id, list_id, rank, artist, album, year_hint,
-             status, match_score, manual_match,
-             ytm_browse_id, ytm_audio_playlist_id, ytm_title, ytm_artist, ytm_year, ytm_type,
-             candidates (JSON: top 5 alternatives {score, browse_id, title, artist, year, type}),
-             in_playlist, note, updated_at
-entry_track  id, entry_id, position, video_id, set_video_id   UNIQUE(entry_id, video_id)
+source         id, name (unique, case-insensitive), domain, notes, created_at
+bestof_list    id, source_id, title, year, url (unique), notes, created_at
+entry          id, list_id, rank, artist, album, year_hint, verdict (null | kept | ignored),
+               note, updated_at
+entry_match    id, entry_id, provider (ytm | spotify | plex), status, score, manual,
+               album_id, title, artist, year, type,
+               candidates (JSON: top 5 alternatives {score, id, title, artist, year, type}),
+               in_playlist, updated_at                           UNIQUE(entry_id, provider)
+list_playlist  id, list_id, provider, playlist_id                UNIQUE(list_id, provider)
+entry_track    id, match_id, position, track_id, item_id         UNIQUE(match_id, track_id)
 ```
 
-`entry.status`: `pending → matched | needs_review | no_match`. Users set `ignored | kept | matched`.
-Statuses that belong in the playlist: `matched`, `kept`.
+Each provider ("ytm", "spotify", "plex") has its own match per entry and its own playlist per
+list. `entry_match.status`: `pending → matched | needs_review | no_match`. The user's verdict
+(`kept` / `ignored`) is on the entry and applies to every provider: ignoring removes the album
+from every playlist. The status shown for an entry on a provider is `ignored` if ignored, `kept`
+if kept and matched there, else the match status. An album belongs in a provider's playlist when
+its match there is `matched` and it isn't ignored.
 
-`entry_track` exists because removing a track from a YTM playlist needs its `setVideoId` (see §7). Without it, "ignore album" can't work.
+`entry_track` exists because removing or moving a playlist row needs that row's own id
+(`item_id`): YTM's `setVideoId` (see §7), Plex's `playlistItemID`, or on Spotify the track URI
+(rows have no id there; adds skip tracks already present, so a URI is unique in the playlist).
+Without it, "ignore album" can't work. v0.3 databases (one YTM match on the entry) are
+migrated in place on startup (`db.migrate_v03`).
 
 Leave room for Phase 3 (§10): add an `album` identity table or `mb_release_group_id` / `lidarr_status` columns. A migration tool (Alembic) is optional. A simple versioned `ALTER TABLE` runner is fine.
 

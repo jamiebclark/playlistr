@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlmodel import select  # noqa: E402
 
 from app import db, service, ytm  # noqa: E402
-from app.models import EntryTrack  # noqa: E402
+from app.models import EntryMatch, EntryTrack  # noqa: E402
 
 ALBUMS = [
     (1, "Gojira", "Fortitude"),
@@ -42,11 +42,14 @@ def check(ok: bool, what: str) -> None:
 def album_order(client: ytm.RealYTM, pid: str, lst: dict) -> list[int | None]:
     """Ranks of the albums in playlist order, collapsing consecutive tracks."""
     owner = {}
-    for e in service.get_list(lst["id"])["entries"]:
+    for e in service.get_list(lst["id"], provider="ytm")["entries"]:
         with db.session_scope() as s:
-            for t in s.exec(select(EntryTrack).where(EntryTrack.entry_id == e["id"])).all():
-                if t.set_video_id:
-                    owner[t.set_video_id] = e["rank"]
+            for t in s.exec(
+                select(EntryTrack).join(EntryMatch, EntryTrack.match_id == EntryMatch.id)
+                .where(EntryMatch.entry_id == e["id"], EntryMatch.provider == "ytm")
+            ).all():
+                if t.item_id:
+                    owner[t.item_id] = e["rank"]
     out: list[int | None] = []
     for row in client.playlist_rows(pid):
         r = owner.get(row["setVideoId"])
@@ -92,44 +95,45 @@ def main() -> int:
         "https://example.invalid/playlistr-smoke", "Smoke", "playlistr smoke test",
         [{"rank": r, "artist": a, "album": t} for r, a, t in ALBUMS],
     )
-    report = service.match_list(lst["id"])
+    report = service.match_list(lst["id"], provider="ytm")
     for e in report["entries"]:
         print(f"  #{e['rank']} {e['artist']} - {e['album']}: {e['status']} {e['match_score']}"
-              f" -> {(e['ytm'] or {}).get('title')} / {(e['ytm'] or {}).get('artist')}")
+              f" -> {(e['match'] or {}).get('title')} / {(e['match'] or {}).get('artist')}")
     check(not report["errors"], f"match errors: {report['errors']}")
     check(all(e["status"] == "matched" for e in report["entries"]), "all three auto-matched")
 
     # Hold #2 back so it's added late and has to be moved into place.
-    service.set_entry_status(report["entries"][1]["id"], "ignored")
-    built = service.build_playlist(lst["id"], title="playlistr smoke test")
-    pid = built["ytm_playlist_id"]
-    print("  playlist:", built["ytm_playlist_url"])
+    service.set_entry_status(report["entries"][1]["id"], "ignored", provider="ytm")
+    built = service.build_playlist(lst["id"], title="playlistr smoke test", provider="ytm")
+    pid = built["playlist_id"]
+    print("  playlist:", built["playlist_url"])
     check(not built["errors"], f"build errors: {built['errors']}")
     check(album_order(client, pid, lst) == [1, 3], "playlist holds #1, #3")
 
-    service.set_entry_status(report["entries"][1]["id"], "matched")
-    late = service.build_playlist(lst["id"])
+    service.set_entry_status(report["entries"][1]["id"], "matched", provider="ytm")
+    late = service.build_playlist(lst["id"], provider="ytm")
     check(not late["errors"], f"late add errors: {late['errors']}")
     check(album_order(client, pid, lst) == [1, 2, 3], "late-added #2 moved between #1 and #3")
 
-    out = service.set_entry_status(report["entries"][2]["id"], "ignored")
+    out = service.set_entry_status(report["entries"][2]["id"], "ignored", provider="ytm")
     check(out["tracks_removed"] > 0 and album_order(client, pid, lst) == [1, 2],
           "ignoring #3 removed its tracks")
 
-    current = (report["entries"][0]["ytm"] or {}).get("browse_id")
+    current = (report["entries"][0]["match"] or {}).get("id")
     other = [h for h in client.search_albums(REMATCH_TO) if h.get("browseId") != current]
     check(bool(other), f"search found a different album for {REMATCH_TO!r}")
     if other:
-        out = service.rematch_entry(report["entries"][0]["id"], browse_id=other[0]["browseId"])
-        print(f"  rematch #1 -> {out['ytm']['title']}")
+        out = service.rematch_entry(report["entries"][0]["id"], album_id=other[0]["browseId"],
+                                    provider="ytm")
+        print(f"  rematch #1 -> {out['match']['title']}")
         check(out["tracks_removed"] > 0 and out["tracks_added"] > 0
               and album_order(client, pid, lst) == [1, 2], "rematched #1 swapped in place")
 
-    again = service.build_playlist(lst["id"])
+    again = service.build_playlist(lst["id"], provider="ytm")
     check(again["albums_added"] == 0, "re-running build adds nothing")
 
     if keep:
-        print(f"\nKept playlist {built['ytm_playlist_url']}")
+        print(f"\nKept playlist {built['playlist_url']}")
     else:
         client._yt.delete_playlist(pid)
         print("\nDeleted the test playlist.")

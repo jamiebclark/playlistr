@@ -1,6 +1,7 @@
 # Using Playlistr
 
-The idea: each year-end "best of" list becomes a private YouTube Music playlist. You listen
+The idea: each year-end "best of" list becomes a private playlist on YouTube Music, Spotify or
+Plex. You listen
 through it, mark the albums you liked (**keep**) and the ones you didn't (**ignore**), and over
 time Playlistr shows which sites' picks you tend to like.
 
@@ -10,28 +11,52 @@ work on the same data, so mix them freely.
 ## The workflow
 
 1. **Import a list**: the albums from one article, with their ranks.
-2. **Match** each album to a YouTube Music album. Most match automatically; you check the rest.
+2. **Match** each album to an album on your music service. Most match automatically; you check
+   the rest.
 3. **Build** the playlist. Albums go in rank order, track by track.
 4. **Listen and decide**: keep or ignore albums. Ignoring removes the album from the playlist.
 
+## Several music services
+
+Each connected service (YouTube Music, Spotify, Plex) is a separate **provider**. A list is
+matched and built on each one independently: matching on Spotify doesn't touch the YouTube Music
+matches, and each gets its own playlist. In the web UI each list has a tab per connected service;
+Claude uses the default one (`DEFAULT_PROVIDER`, else the first connected) unless you name one
+("build it on Spotify too").
+
+What's shared is **your verdict**: keep and ignore are about the album, not the service. Ignoring
+an album removes it from every service's playlist, and a kept album shows as kept on every service
+where its match is confirmed.
+
+**Plex is different:** it searches your own library, not a catalog. "No match" there shows as
+**not in library**: you don't have that album (or it's tagged very differently). That makes a
+Plex tab a quick "which of these do I already own" check.
+
 ## What the statuses mean
+
+The first four describe how matching went on the service you're looking at; the last two are your
+verdict and apply everywhere.
 
 | Status | Meaning | In the playlist? |
 |---|---|---|
-| pending | Not matched yet | No |
-| matched | Found on YouTube Music with confidence (or you accepted it) | Yes, after a build |
+| pending | Not matched on this service yet | No |
+| matched | Found with confidence (or you accepted it) | Yes, after a build |
 | needs review | A plausible match that someone should check | No, until accepted |
-| no match | Nothing close was found; there may be a weak "best guess" | No |
+| no match | Nothing close was found; there may be a weak "best guess". On Plex: **not in library** | No |
 | kept | You liked it (future: send to Lidarr) | Yes |
-| ignored | You didn't like it | No (its tracks are removed) |
+| ignored | You didn't like it | No (its tracks are removed from every playlist) |
+
+A kept album whose match on another service is still a guess shows that guess's status there
+(with "kept" underneath) until you accept it.
 
 How confident a match must be is set by `AUTO_MATCH_THRESHOLD` (85) and `REVIEW_THRESHOLD` (60):
 a score of 85+ is matched, 60–85 needs review, below 60 is no match.
 
 Some rules worth knowing:
 
-- **Keep needs a confirmed match.** You can't keep an album whose match is still a guess (needs
-  review / no match). Accept the guess first, or pick the right album.
+- **Keep needs a confirmed match** on the service you're keeping it from. You can't keep an album
+  whose match is still a guess (needs review / no match). Accept the guess first, or pick the
+  right album.
 - **Keep and ignore apply to one list.** The same album on two lists is two entries. Ignoring
   Neurosis on Metal Injection's list leaves it in Loudwire's playlist. Ask Claude to "ignore
   Neurosis on all lists" if you mean everywhere.
@@ -73,6 +98,8 @@ also read the page through your browser.
 | "which albums are on more than one list?" | The overlap report |
 | "which site's picks do I like most?" | Sources with their kept rates |
 | "add #26 Artist - Album to that list and update the playlist" | Adds, matches and builds |
+| "build the Decibel list on Spotify too" | Matches and builds it there, with its own playlist |
+| "which albums on that list do I have in Plex?" | Matches it on Plex; the rest show as not in library |
 
 Playlists are named "\<source> – \<list title>"; ask for a different name before the first build.
 
@@ -93,32 +120,38 @@ highest one so far. Reuse the exact source name of earlier lists so its stats gr
 
 **List page:**
 
-- **Match pending** searches YouTube Music for every unmatched album (about a second each).
+- **Tabs** at the top switch between your connected services; everything below them (matches,
+  buttons, the playlist) is for that service.
+- **Match pending** searches the service for every unmatched album (about a second each).
   **Re-match all** searches again for everything you haven't confirmed, kept, ignored or built.
 - **Build playlist** / **Update playlist** creates the playlist and adds whatever's missing. It's
   always safe to press again.
-- Each row shows what the list said, the status, the match score and the YouTube Music album
-  (a link). Row buttons:
+- Each row shows what the list said, the status, the match score and the matched album (a link).
+  Row buttons:
   - **Accept**: confirm a "best guess" as the right album.
-  - **Keep** / **Ignore**: your verdict.
+  - **Keep** / **Ignore**: your verdict (for every service).
   - **Undo**: back to matched (an un-ignored album returns on the next Update playlist).
   - **other matches**: pick another search result with **Use**, search with your own words, or
-    paste a YouTube Music album id (`MPREb_...`). Those ids appear in Playlistr's own album links
+    paste an album id. On YouTube Music that's the `MPREb_...` id from Playlistr's own album links
     (`music.youtube.com/browse/MPREb_...`); the address YouTube Music shows on an album page
-    (`playlist?list=OLAK5...`) won't work here. Searching with your own words is usually easier.
+    (`playlist?list=OLAK5...`) won't work here. On Spotify it's the id at the end of
+    `open.spotify.com/album/<id>`; on Plex, the number after `/library/metadata/` in the album's
+    address. Searching with your own words is usually easier.
   - **edit**: fix the artist, album or rank if the import got it wrong.
 - **Bulk actions:** tick rows (or the box in the header for all), then **Keep**, **Ignore** or
   **Accept**. Albums that can't take the action are listed by rank and the rest go ahead.
 - **Add more entries** and **Edit or delete this list** are at the bottom. Deleting a list never
-  deletes its YouTube Music playlist.
+  deletes its playlists.
 
 **Sources:** each site with its lists and **kept rate**: kept ÷ (kept + ignored), i.e. how often
 its picks landed with you. Albums you haven't decided on don't count. You can edit each site's
 domain and notes.
 
-**Overlap:** albums that appear on several lists, optionally for one year.
+**Overlap:** albums that appear on several lists (by their album on one service), optionally for
+one year.
 
-**YouTube Music:** which account is connected, and where to reconnect or disconnect.
+**YouTube Music**, **Spotify**, **Plex:** which account or server is connected, and where to
+connect, reconnect or disconnect.
 
 ## How playlists behave
 
@@ -126,11 +159,14 @@ domain and notes.
   exactly its tracks and nothing else.
 - Albums added later (an accepted guess, an un-ignore, a rematch) are moved into rank position.
 - Rebuilding never re-adds ignored albums and never duplicates tracks.
-- You can edit a playlist by hand in YouTube Music; Playlistr finds its own rows again when it
-  needs to.
+- You can edit a playlist by hand in the service's app; Playlistr finds its own rows again when
+  it needs to.
+- Playlists are created along with their first album, so building a list with nothing matched
+  yet doesn't create an empty playlist.
 
 ## Other ways in
 
 - The JSON API is documented at `http://<server-ip>:8080/api/docs`.
-- `GET /api/health` reports whether YouTube Music is connected (`saved`, `file`, `missing` or
-  `fake`).
+- Endpoints that touch a music service take `?provider=ytm|spotify|plex`.
+- `GET /api/health` reports each service's connection (`saved`, `file`/`env`, `missing` or
+  `fake`); `GET /api/providers` has the details and which one is the default.
