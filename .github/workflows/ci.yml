@@ -26,7 +26,7 @@ jobs:
           case "$RANGE" in 0000000000000000000000000000000000000000..*)
             RANGE="$(git describe --tags --abbrev=0 --match 'v*')..${GITHUB_SHA}";;
           esac
-          scripts/check-commit-msg.sh --range "$RANGE"
+          sh scripts/check-commit-msg.sh --range "$RANGE"
 
   test:
     runs-on: ubuntu-latest
