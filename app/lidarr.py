@@ -191,18 +191,27 @@ class Lidarr:
     def lookup(self, term: str) -> list[dict[str, Any]]:
         return self.api().lookup(term)
 
-    def add(self, album: dict[str, Any]) -> tuple[str, int | None]:
+    def add(self, album: dict[str, Any]) -> tuple[str, int | None, str | None]:
         """Add a lookup result to Lidarr, monitored, searching for it if so configured.
-        Returns ("added" | "existed", Lidarr's album id)."""
+        Returns ("added" | "existed", Lidarr's album id, a note on what an existing album
+        already has on disk)."""
         cfg = self.config() or {}
         api = self.api()
         search = cfg.get("search", True)
         if found := api.existing(album["foreignAlbumId"]):
             if not found.get("monitored"):
                 api.monitor(found["id"])
-            if search and not (found.get("statistics") or {}).get("trackFileCount"):
+            stats = found.get("statistics") or {}
+            files, tracks = stats.get("trackFileCount") or 0, stats.get("trackCount") or 0
+            if files and files >= tracks:
+                return "existed", found["id"], "already downloaded"
+            if search:
                 api.search(found["id"])
-            return "existed", found["id"]
+            if files:
+                note = f"partly downloaded ({files} of {tracks} tracks)"
+            else:
+                note = "in Lidarr but not downloaded yet"
+            return "existed", found["id"], note + ("; searching" if search else "")
         artist = dict(album.get("artist") or {})
         artist.update(
             qualityProfileId=cfg["quality_profile_id"], metadataProfileId=cfg["metadata_profile_id"],
@@ -212,7 +221,7 @@ class Lidarr:
         body = {**album, "artist": artist, "monitored": True,
                 "addOptions": {"searchForNewAlbum": search}}
         added = api.add(body)
-        return "added", (added or {}).get("id")
+        return "added", (added or {}).get("id"), None
 
     def album_url(self, mbid: str | None) -> str | None:
         cfg = self.config()

@@ -21,7 +21,7 @@
     {% if e.manual_match %}<div class="small muted">manual</div>{% endif %}
     {% set l = e.lidarr %}
     {% if l and l.status in ("added", "in_lidarr") %}
-      <div class="small muted">{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}</div>
+      <div class="small muted">{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}{% if l.message %}<br>{{ l.message }}{% endif %}</div>
     {% elif l %}
       <div class="small lidarr-{{ l.status }}">Lidarr: {% if l.status == "needs_review" %}pick album{% elif l.status == "not_found" %}not on MusicBrainz{% else %}failed{% endif %}</div>
     {% endif %}
@@ -92,6 +92,9 @@
       {% endif %}
       {% if e.status != "ignored" %}
         <button hx-post="/entries/{{ e.id }}/status" hx-vals='{"status": "ignored"}'>Ignore</button>
+      {% endif %}
+      {% if lidarr and lidarr.connected and e.verdict == "kept" and not l %}
+        <button hx-post="/entries/{{ e.id }}/lidarr" hx-disabled-elt="this" title="Add just this album to Lidarr">Send to Lidarr</button>
       {% endif %}
     </div>
     {% if message %}<div class="row-msg">{{ message }}</div>{% endif %}

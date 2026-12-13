@@ -29,14 +29,14 @@ class FakeLidarr:
         self.commands = []
         self._ids = itertools.count(1)
 
-    def mb(self, artist, title, year=2025, in_library=False, monitored=False):
+    def mb(self, artist, title, year=2025, in_library=False, monitored=False, files=0):
         fid = f"mb-{next(self._ids)}"
         album = {"foreignAlbumId": fid, "title": title, "releaseDate": f"{year}-03-01T00:00:00Z",
                  "albumType": "Album", "artist": {"artistName": artist, "foreignArtistId": f"art-{artist}"}}
         self.catalog.append(album)
         if in_library:
             self.library[fid] = {**album, "id": next(self._ids), "monitored": monitored,
-                                 "statistics": {"trackFileCount": 0}}
+                                 "statistics": {"trackFileCount": files, "trackCount": 10}}
         return fid
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -166,6 +166,33 @@ def test_send_kept_albums(lid):
     lid.mb("Obscure Band", "Basement Demo")
     retried = service.send_to_lidarr(list_id=list_id, retry=True)
     assert [e["rank"] for e in retried["added"]] == [3]
+
+
+def test_existing_albums_say_what_is_downloaded(lid):
+    lid.mb("Gojira", "Fortitude", in_library=True, monitored=True, files=10)
+    partial = lid.mb("Deafheaven", "Lonely People with Power", in_library=True, files=4)
+    lid.mb("Ulcerate", "Cutting the Throat of God", in_library=True)
+    list_id, ids = kept_list(ROWS, keep={1, 2, 4})
+    r = service.send_to_lidarr(list_id=list_id)
+    assert {e["rank"]: e["lidarr"]["message"] for e in r["in_lidarr"]} == {
+        1: "already downloaded",
+        2: "partly downloaded (4 of 10 tracks); searching",
+        4: "in Lidarr but not downloaded yet; searching"}
+    # A complete album is left alone; the others are searched for.
+    assert len(lid.commands) == 2 and lid.commands[0]["albumIds"] == [lid.library[partial]["id"]]
+
+
+def test_send_one_album_from_its_row(lid):
+    lid.mb("Gojira", "Fortitude")
+    list_id, ids = kept_list(ROWS, keep={1, 2})
+    client = TestClient(create_ui_app())
+    page = client.get(f"/lists/{list_id}").text
+    assert page.count(">Send to Lidarr</button>") == 2  # kept rows only
+    row = client.post(f"/entries/{ids[1]}/lidarr").text
+    assert "Sent to Lidarr" in row and ">Send to Lidarr</button>" not in row
+    assert [b["foreignAlbumId"] for b in lid.posted] == [lid.catalog[0]["foreignAlbumId"]]
+    row = client.post(f"/entries/{ids[3]}/lidarr").text
+    assert "only kept albums" in row
 
 
 def test_pick_a_candidate(lid):
