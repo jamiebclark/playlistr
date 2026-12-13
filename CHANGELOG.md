@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.8.0 (2026-12-13)
+
+### Features
+
+- **ui**: Send a single kept album to Lidarr and say what's already downloaded
+  ([#5](https://github.com/jamiebclark/playlistr/pull/5),
+  [`ec45b88`](https://github.com/jamiebclark/playlistr/commit/ec45b889c152ea4e9786737c2022323ba61e5f4c))
+
+
 ## v0.7.1 (2026-12-12)
 
 ### Bug Fixes

@@ -1,6 +1,6 @@
 [project]
 name = "playlistr"
-version = "0.7.1"
+version = "0.8.0"
 description = "Turn year-end best-of album lists into YouTube Music playlists"
 requires-python = ">=3.12"
 dependencies = [
