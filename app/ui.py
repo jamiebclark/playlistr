@@ -277,15 +277,15 @@ def entry_lidarr(request: Request, entry_id: int, mbid: str = Form(""), provider
 
 
 @router.get("/entries/{entry_id}/lidarr-library", response_class=HTMLResponse)
-def entry_lidarr_library(request: Request, entry_id: int):
-    """The row's "in Lidarr" line, filled in after the page loads."""
-    lib, error = None, None
+def entry_lidarr_library(request: Request, entry_id: int, poll: str = ""):
+    """The row's Lidarr line, filled in after the page loads; it asks again while the
+    album is being searched for, downloaded or imported."""
     try:
-        lib = service.lidarr_library(entry_id)
+        lib = service.lidarr_library(entry_id, poll=bool(poll))
     except ServiceError as exc:
-        error = str(exc)
+        lib = {"state": "unknown", "error": str(exc), "sent": False, "kept": False}
     return templates.TemplateResponse(request, "_lidarr_library.html", {
-        "entry_id": entry_id, "lib": lib, "error": error})
+        "entry_id": entry_id, "lib": lib})
 
 
 @router.post("/entries/{entry_id}/edit", response_class=HTMLResponse)

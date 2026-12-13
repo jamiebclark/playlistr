@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import threading
+from datetime import timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
@@ -1139,12 +1140,21 @@ def _lidarr_summary(e: Entry, r: EntryLidarr) -> dict[str, Any]:
             "lidarr": _lidarr_dict(r)}
 
 
-def lidarr_library(entry_id: int) -> dict[str, Any] | None:
-    """What Lidarr already has of an entry's album, without changing anything in Lidarr.
+SEARCH_GRACE = timedelta(minutes=2)  # how long a just-sent album shows "searching"
+_QUEUE_FAILED = {"importblocked", "importfailed", "failedpending", "failed"}
+_QUEUE_IMPORTING = {"importpending", "importing"}
 
-    None if Lidarr isn't connected. Otherwise {"state": "downloaded" | "partial" |
-    "not_downloaded" | "absent", "kept", and for an album Lidarr has: "title", "files",
-    "tracks", "monitored", "url"}. Only the matching artists' albums are read.
+
+def lidarr_library(entry_id: int, poll: bool = False) -> dict[str, Any] | None:
+    """What Lidarr has of an entry's album and how its download is going, read-only.
+
+    None if Lidarr isn't connected. Otherwise {"state", "kept", "sent", "poll", ...}:
+    state is "downloaded", "partial" (some tracks), "downloading" (with "percent"),
+    "importing", "searching" (sent in the last two minutes, nothing found yet), "failed"
+    (with "message"), "not_downloaded", "absent" (not in Lidarr) or "unknown" (Lidarr
+    couldn't be read; "error" says why). poll is true while it's worth checking again soon.
+    A sent album is read by its Lidarr id; otherwise only the matching artists' albums
+    are read (cached), and re-read fresh when poll is set.
     """
     lid = lidarr.get_lidarr()
     if not lid.config():
@@ -1155,22 +1165,63 @@ def lidarr_library(entry_id: int) -> dict[str, Any] | None:
             raise NotFound(f"entry {entry_id} not found")
         artist, album, year = e.artist, e.album, e.year_hint
         kept = e.verdict == EntryStatus.kept
+        r = _lidarr_record(s, e.id)
+        sent = bool(r and r.status in (LidarrStatus.added, LidarrStatus.in_lidarr))
+        album_id = r.lidarr_album_id if sent else None
+        sent_at = r.updated_at.replace(tzinfo=r.updated_at.tzinfo or timezone.utc) if sent else None
+    out: dict[str, Any] = {"kept": kept, "sent": sent, "poll": False}
+    try:
+        found = lid.album(album_id) if album_id else _lidarr_library_match(
+            lid, artist, album, year, fresh=poll)
+        if not found:
+            return {**out, "state": "absent"}
+        queue = [q for q in lid.queue() if q.get("albumId") == found.get("id")]
+    except LidarrError as exc:
+        return {**out, "state": "unknown", "error": str(exc)}
+    stats = found.get("statistics") or {}
+    files, tracks = stats.get("trackFileCount") or 0, stats.get("trackCount") or 0
+    out.update(title=found.get("title"), files=files, tracks=tracks,
+               monitored=bool(found.get("monitored")),
+               url=lid.album_url(found.get("foreignAlbumId")))
+    if files and files >= tracks:
+        return {**out, "state": "downloaded"}
+    if queue:
+        return {**out, **_lidarr_queue_state(queue[0])}
+    if files:
+        return {**out, "state": "partial"}
+    searching = (sent and (lid.config() or {}).get("search", True)
+                 and utcnow() - sent_at < SEARCH_GRACE)
+    return {**out, "state": "searching" if searching else "not_downloaded", "poll": searching}
+
+
+def _lidarr_library_match(lid: Any, artist: str, album: str, year: int | None,
+                          fresh: bool) -> dict[str, Any] | None:
     raw: dict[str, dict[str, Any]] = {}
-    for a in _lidarr_call(lid.library_artists):
+    for a in lid.library_artists():
         if same_artist(a.get("artistName") or "", artist):
-            for al in _lidarr_call(lid.library_albums, a["id"]):
+            for al in lid.library_albums(a["id"]):
                 raw[al.get("foreignAlbumId")] = {**al, "artist": a}
     ranked = _lidarr_ranked_by(artist, album, year, raw)
     if not ranked or ranked[0][0] < settings.auto_match_threshold:
-        return {"state": "absent", "kept": kept}
+        return None
     found = raw[ranked[0][1]["id"]]
-    stats = found.get("statistics") or {}
-    files, tracks = stats.get("trackFileCount") or 0, stats.get("trackCount") or 0
-    state = ("downloaded" if files and files >= tracks else "partial" if files
-             else "not_downloaded")
-    return {"state": state, "kept": kept, "title": found.get("title"), "files": files,
-            "tracks": tracks, "monitored": bool(found.get("monitored")),
-            "url": lid.album_url(found.get("foreignAlbumId"))}
+    return lid.album(found["id"]) if fresh else found
+
+
+def _lidarr_queue_state(q: dict[str, Any]) -> dict[str, Any]:
+    """A download queue item as a row state."""
+    tracked = (q.get("trackedDownloadState") or "").lower()
+    status = (q.get("status") or "").lower()
+    message = q.get("errorMessage") or next(
+        (m for sm in q.get("statusMessages") or [] for m in sm.get("messages") or []), None)
+    if status == "failed" or tracked in _QUEUE_FAILED:
+        return {"state": "failed", "message": message}
+    if status == "completed" or tracked in _QUEUE_IMPORTING:
+        return {"state": "importing", "poll": True}
+    size, left = q.get("size") or 0, q.get("sizeleft") or 0
+    warning = message if (q.get("trackedDownloadStatus") or "").lower() == "warning" else None
+    return {"state": "downloading", "percent": round(100 * (size - left) / size) if size else None,
+            "message": warning, "poll": True}
 
 
 def send_to_lidarr(list_id: int | None = None, entry_ids: list[int] | None = None,
