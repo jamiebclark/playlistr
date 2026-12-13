@@ -63,7 +63,7 @@ def _row(request: Request, entry: dict[str, Any], message: str | None = None,
          error: str | None = None) -> HTMLResponse:
     return templates.TemplateResponse(request, "_entry_row.html", {
         "e": entry, "provider": entry["provider"], "message": message, "error": error,
-        "provider_label": PROVIDER_LABELS[entry["provider"]],
+        "provider_label": PROVIDER_LABELS[entry["provider"]], "lidarr": service.lidarr_status(),
     })
 
 
@@ -264,6 +264,12 @@ def entry_lidarr(request: Request, entry_id: int, mbid: str = Form(""), provider
             r = service.send_to_lidarr(entry_ids=[entry_id])
             if r["errors"]:
                 error = r["errors"][0]["error"]
+            elif r["added"]:
+                message = "Sent to Lidarr"
+            elif r["in_lidarr"]:
+                message = "Already in Lidarr"
+            elif r["needs_attention"]:
+                message = "Lidarr needs a choice (see “Lidarr album”)"
     except ServiceError as exc:
         error = str(exc)
     return _row(request, service.get_entry(entry_id, provider=provider or None),

@@ -1097,12 +1097,12 @@ def set_lidarr_options(root_folder: str, quality_profile_id: int, metadata_profi
 
 
 def _lidarr_add(r: EntryLidarr, album: dict[str, Any], score: float) -> None:
-    how, album_id = lidarr.get_lidarr().add(album)
+    how, album_id, note = lidarr.get_lidarr().add(album)
     cand = lidarr.candidate(album)
     r.status = LidarrStatus.added if how == "added" else LidarrStatus.in_lidarr
     r.score, r.mbid, r.lidarr_album_id = score, cand["id"], album_id
     r.title, r.artist, r.year = cand["title"], artist_names(cand), cand["year"]
-    r.candidates, r.message = [], None
+    r.candidates, r.message = [], note
 
 
 def _lidarr_ranked(e: Entry, raw: dict[str, dict[str, Any]]) -> list[tuple[float, dict]]:

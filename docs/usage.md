@@ -157,13 +157,15 @@ libraries are searched. Lidarr is connected there too.
 
 ## Sending kept albums to Lidarr
 
-With Lidarr connected, a list page has a **Send kept to Lidarr** button. For each kept album
-not sent yet, Lidarr looks it up on MusicBrainz:
+With Lidarr connected, a list page has a **Send kept to Lidarr** button, and each kept row
+has a **Send to Lidarr** button for just that album. For each kept album not sent yet,
+Lidarr looks it up on MusicBrainz:
 
 - **A confident match** is added to Lidarr, monitored, and Lidarr searches for it. If its artist
   is new to Lidarr, the artist is added with no other albums monitored. An album that was
-  already in Lidarr is monitored and searched for instead of being added twice. The album then
-  shows **in Lidarr**, linking to it there.
+  already in Lidarr isn't added twice: the row says whether it's already downloaded (left
+  alone), partly downloaded or not downloaded yet (both monitored and searched for). The
+  album then shows **in Lidarr**, linking to it there.
 - **A plausible match** shows **Lidarr: pick album** under its status, with the closest
   MusicBrainz albums. Click **Use** on the right one, or paste a MusicBrainz release group id.
 - **Nothing close** shows **Lidarr: not on MusicBrainz**. Small-label albums often aren't
