@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-13)
+
+### Features
+
+- **ui**: Show what Lidarr already has on each row of a list
+  ([#6](https://github.com/jamiebclark/playlistr/pull/6),
+  [`bb954e2`](https://github.com/jamiebclark/playlistr/commit/bb954e280394f4fd4a6bce017138db1bf4b91f69))
+
+
 ## v0.8.0 (2026-12-13)
 
 ### Features
