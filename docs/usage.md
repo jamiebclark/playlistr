@@ -157,6 +157,12 @@ libraries are searched. Lidarr is connected there too.
 
 ## Sending kept albums to Lidarr
 
+With Lidarr connected, each row of a list says what Lidarr already has of that album a moment
+after the page opens: **in Lidarr · downloaded**, **4 of 10 tracks**, **not downloaded**, or
+(for kept albums) **not in Lidarr**. This only reads Lidarr, changing nothing, and an album
+that's already downloaded loses its **Send to Lidarr** button. The answers are kept for five
+minutes; if Lidarr can't be reached the row says **Lidarr: couldn't check**.
+
 With Lidarr connected, a list page has a **Send kept to Lidarr** button, and each kept row
 has a **Send to Lidarr** button for just that album. For each kept album not sent yet,
 Lidarr looks it up on MusicBrainz:

@@ -276,6 +276,18 @@ def entry_lidarr(request: Request, entry_id: int, mbid: str = Form(""), provider
                 message=message, error=error)
 
 
+@router.get("/entries/{entry_id}/lidarr-library", response_class=HTMLResponse)
+def entry_lidarr_library(request: Request, entry_id: int):
+    """The row's "in Lidarr" line, filled in after the page loads."""
+    lib, error = None, None
+    try:
+        lib = service.lidarr_library(entry_id)
+    except ServiceError as exc:
+        error = str(exc)
+    return templates.TemplateResponse(request, "_lidarr_library.html", {
+        "entry_id": entry_id, "lib": lib, "error": error})
+
+
 @router.post("/entries/{entry_id}/edit", response_class=HTMLResponse)
 def entry_edit(request: Request, entry_id: int, artist: str = Form(""), album: str = Form(""),
                rank: str = Form(""), provider: str = Form("")):

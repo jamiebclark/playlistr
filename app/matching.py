@@ -46,6 +46,11 @@ def _sim(a: str, b: str) -> float:
     return max(fuzz.token_sort_ratio(a, b), fuzz.ratio(a, b))
 
 
+def same_artist(a: str, b: str) -> bool:
+    """Whether two artist names are the same artist, give or take spelling."""
+    return _sim(normalize(a), normalize(b)) >= 90
+
+
 def candidate_artist_names(result: dict[str, Any]) -> list[str]:
     names = [a.get("name", "") for a in (result.get("artists") or []) if a.get("name")]
     if len(names) > 1:
