@@ -27,7 +27,9 @@ class FakeLidarr:
         self.posted = []
         self.monitored = []
         self.commands = []
+        self.requests = []  # paths, to check what's cached
         self._ids = itertools.count(1)
+        self._artist_ids = {}
 
     def mb(self, artist, title, year=2025, in_library=False, monitored=False, files=0):
         fid = f"mb-{next(self._ids)}"
@@ -43,6 +45,7 @@ class FakeLidarr:
         if request.headers.get("X-Api-Key") != KEY:
             return httpx.Response(401)
         path, q = request.url.path.removeprefix("/api/v1"), request.url.params
+        self.requests.append(path)
         if path == "/system/status":
             return httpx.Response(200, json={"version": "2.9.6"})
         if path == "/rootfolder":
@@ -61,6 +64,13 @@ class FakeLidarr:
                 hits = [a for a in self.catalog
                         if words & set(f"{a['title']} {a['artist']['artistName']}".lower().split())]
             return httpx.Response(200, json=hits)
+        if path == "/artist":
+            names = dict.fromkeys(a["artist"]["artistName"] for a in self.library.values())
+            return httpx.Response(200, json=[{"id": self.artist_id(n), "artistName": n} for n in names])
+        if path == "/album" and request.method == "GET" and "artistId" in q:
+            return httpx.Response(200, json=[
+                a for a in self.library.values()
+                if self.artist_id(a["artist"]["artistName"]) == int(q["artistId"])])
         if path == "/album" and request.method == "GET":
             found = self.library.get(q["foreignAlbumId"])
             return httpx.Response(200, json=[found] if found else [])
@@ -77,6 +87,9 @@ class FakeLidarr:
             self.commands.append(json.loads(request.content))
             return httpx.Response(201, json={"id": 1})
         return httpx.Response(404, json={"message": "NotFound"})
+
+    def artist_id(self, name):
+        return self._artist_ids.setdefault(name, 100 + len(self._artist_ids))
 
     def api(self, key=KEY):
         return LidarrAPI("http://lidarr:8686", key, transport=httpx.MockTransport(self.handler))
@@ -193,6 +206,52 @@ def test_send_one_album_from_its_row(lid):
     assert [b["foreignAlbumId"] for b in lid.posted] == [lid.catalog[0]["foreignAlbumId"]]
     row = client.post(f"/entries/{ids[3]}/lidarr").text
     assert "only kept albums" in row
+
+
+def test_library_check_reads_what_lidarr_has(lid):
+    lid.mb("Gojira", "Fortitude", in_library=True, monitored=True, files=10)
+    lid.mb("Deafheaven", "Lonely People with Power", in_library=True, monitored=True, files=4)
+    lid.mb("Ulcerate", "Cutting the Throat of God", in_library=True)
+    lid.mb("Ulcerate", "Stare Into Death and Be Still", in_library=True, files=10)
+    list_id, ids = kept_list(ROWS, keep={1, 5})
+    lib = {rank: service.lidarr_library(ids[rank]) for rank in ids}
+    assert lib[1]["state"] == "downloaded" and lib[1]["kept"] is True
+    assert lib[1]["url"] == f"http://lidarr:8686/album/{lid.catalog[0]['foreignAlbumId']}"
+    assert (lib[2]["state"], lib[2]["files"], lib[2]["tracks"]) == ("partial", 4, 10)
+    assert (lib[4]["state"], lib[4]["monitored"]) == ("not_downloaded", False)
+    assert lib[3] == {"state": "absent", "kept": False}  # artist not in Lidarr
+    assert lib[5] == {"state": "absent", "kept": True}
+    # Read-only, and the artist list was read once for all five.
+    assert lid.posted == lid.monitored == lid.commands == []
+    assert lid.requests.count("/artist") == 1
+
+    client = TestClient(create_ui_app())
+    page = client.get(f"/lists/{list_id}").text
+    assert f'hx-get="/entries/{ids[1]}/lidarr-library"' in page
+    line = client.get(f"/entries/{ids[1]}/lidarr-library").text
+    assert "in Lidarr</a> ·" in line and "downloaded" in line
+    assert f'id="lidarr-send-{ids[1]}" hx-swap-oob="true"' in line  # hides its Send button
+    assert "4 of 10 tracks" in client.get(f"/entries/{ids[2]}/lidarr-library").text
+    assert "not in Lidarr" in client.get(f"/entries/{ids[5]}/lidarr-library").text
+    assert client.get(f"/entries/{ids[3]}/lidarr-library").text.strip() == ""
+
+
+def test_library_check_when_lidarr_is_down(lid, monkeypatch):
+    list_id, ids = kept_list(ROWS, keep={1})
+    lid.requests.clear()
+    monkeypatch.setattr(lid, "handler", lambda req: lid.requests.append(1) or httpx.Response(503))
+    lidarr.get_lidarr()._api = lid.api()
+    client = TestClient(create_ui_app())
+    assert "couldn't check" in client.get(f"/entries/{ids[1]}/lidarr-library").text
+    assert "couldn't check" in client.get(f"/entries/{ids[2]}/lidarr-library").text
+    assert lid.requests == [1]  # the failure is remembered, not retried per row
+    assert client.get(f"/lists/{list_id}").status_code == 200
+
+
+def test_library_check_needs_lidarr(fake):
+    list_id, ids = kept_list(ROWS, keep={1})
+    assert service.lidarr_library(ids[1]) is None
+    assert "lidarr-library" not in TestClient(create_ui_app()).get(f"/lists/{list_id}").text
 
 
 def test_pick_a_candidate(lid):

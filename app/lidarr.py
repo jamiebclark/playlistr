@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -18,6 +19,8 @@ from .errors import ProviderError
 
 AUTH_KEY = "lidarr"  # {url, api_key, root_folder, quality_profile_id, metadata_profile_id, search}
 ACCOUNT_KEY = "lidarr_account"
+LIBRARY_TIMEOUT = 8  # seconds; reading the library shouldn't hold up a list page
+LIBRARY_CACHE_SECONDS = 300
 
 
 class LidarrError(ProviderError):
@@ -69,6 +72,14 @@ class LidarrAPI:
     def add(self, album: dict[str, Any]) -> dict[str, Any]:
         return self._req("POST", "/album", json=album)
 
+    def artists(self) -> list[dict[str, Any]]:
+        """Every artist in the library (one row each; far smaller than every album)."""
+        return self._req("GET", "/artist", timeout=LIBRARY_TIMEOUT) or []
+
+    def artist_albums(self, artist_id: int) -> list[dict[str, Any]]:
+        return self._req("GET", "/album", params={"artistId": artist_id},
+                         timeout=LIBRARY_TIMEOUT) or []
+
     def monitor(self, album_id: int) -> None:
         self._req("PUT", "/album/monitor", json={"albumIds": [album_id], "monitored": True})
 
@@ -104,6 +115,8 @@ class Lidarr:
     def __init__(self) -> None:
         self._api: Any = None
         self._lock = threading.Lock()
+        self._cache: dict[Any, tuple[float, Any]] = {}  # key -> (when, value or LidarrError)
+        self._cache_lock = threading.Lock()
 
     @staticmethod
     def config() -> dict[str, Any] | None:
@@ -146,6 +159,7 @@ class Lidarr:
         set_setting(ACCOUNT_KEY, account)
         with self._lock:
             self._api = api
+        self.forget_library()
         return account
 
     def disconnect(self) -> None:
@@ -153,6 +167,7 @@ class Lidarr:
         delete_setting(ACCOUNT_KEY)
         with self._lock:
             self._api = None
+        self.forget_library()
 
     def api(self) -> Any:
         with self._lock:
@@ -221,7 +236,34 @@ class Lidarr:
         body = {**album, "artist": artist, "monitored": True,
                 "addOptions": {"searchForNewAlbum": search}}
         added = api.add(body)
+        self.forget_library()
         return "added", (added or {}).get("id"), None
+
+    # Reading the library, read-only, to show what Lidarr already has. Answers (and failures,
+    # so an unreachable Lidarr isn't waited on once per row) are kept for a few minutes.
+
+    def _cached(self, key: Any, fetch) -> Any:
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if not hit or time.monotonic() - hit[0] > LIBRARY_CACHE_SECONDS:
+                try:
+                    value = fetch()
+                except LidarrError as exc:
+                    value = exc
+                hit = self._cache[key] = (time.monotonic(), value)
+        if isinstance(hit[1], LidarrError):
+            raise hit[1]
+        return hit[1]
+
+    def library_artists(self) -> list[dict[str, Any]]:
+        return self._cached("artists", lambda: self.api().artists())
+
+    def library_albums(self, artist_id: int) -> list[dict[str, Any]]:
+        return self._cached(("albums", artist_id), lambda: self.api().artist_albums(artist_id))
+
+    def forget_library(self) -> None:
+        with self._cache_lock:
+            self._cache.clear()
 
     def album_url(self, mbid: str | None) -> str | None:
         cfg = self.config()

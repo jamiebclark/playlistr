@@ -1,0 +1,10 @@
+{# A row's "in Lidarr" line: what Lidarr already has, read without changing anything. #}
+{% if error %}
+<div class="small muted" title="{{ error }}">Lidarr: couldn't check</div>
+{% elif lib and lib.state != "absent" %}
+<div class="small muted">{% if lib.url %}<a href="{{ lib.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %} ·
+  {% if lib.state == "downloaded" %}downloaded{% elif lib.state == "partial" %}{{ lib.files }} of {{ lib.tracks }} tracks{% else %}not downloaded{% endif %}{% if not lib.monitored and lib.state != "downloaded" %}, unmonitored{% endif %}</div>
+{% if lib.state == "downloaded" %}<span id="lidarr-send-{{ entry_id }}" hx-swap-oob="true"></span>{% endif %}
+{% elif lib and lib.kept %}
+<div class="small muted">not in Lidarr</div>
+{% endif %}

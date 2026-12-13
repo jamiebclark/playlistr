@@ -23,7 +23,7 @@ from .config import settings
 from .db import session_scope
 from .errors import ProviderError
 from .lidarr import LidarrError
-from .matching import rank_candidates
+from .matching import rank_candidates, same_artist
 from .models import (
     BestOfList,
     Entry,
@@ -1106,8 +1106,12 @@ def _lidarr_add(r: EntryLidarr, album: dict[str, Any], score: float) -> None:
 
 
 def _lidarr_ranked(e: Entry, raw: dict[str, dict[str, Any]]) -> list[tuple[float, dict]]:
-    return rank_candidates(e.artist, e.album, [lidarr.candidate(a) for a in raw.values()],
-                           e.year_hint)
+    return _lidarr_ranked_by(e.artist, e.album, e.year_hint, raw)
+
+
+def _lidarr_ranked_by(artist: str, album: str, year: int | None,
+                      raw: dict[str, dict[str, Any]]) -> list[tuple[float, dict]]:
+    return rank_candidates(artist, album, [lidarr.candidate(a) for a in raw.values()], year)
 
 
 def _lidarr_resolve(r: EntryLidarr, e: Entry) -> None:
@@ -1133,6 +1137,40 @@ def _lidarr_resolve(r: EntryLidarr, e: Entry) -> None:
 def _lidarr_summary(e: Entry, r: EntryLidarr) -> dict[str, Any]:
     return {"id": e.id, "rank": e.rank, "artist": e.artist, "album": e.album,
             "lidarr": _lidarr_dict(r)}
+
+
+def lidarr_library(entry_id: int) -> dict[str, Any] | None:
+    """What Lidarr already has of an entry's album, without changing anything in Lidarr.
+
+    None if Lidarr isn't connected. Otherwise {"state": "downloaded" | "partial" |
+    "not_downloaded" | "absent", "kept", and for an album Lidarr has: "title", "files",
+    "tracks", "monitored", "url"}. Only the matching artists' albums are read.
+    """
+    lid = lidarr.get_lidarr()
+    if not lid.config():
+        return None
+    with session_scope() as s:
+        e = s.get(Entry, entry_id)
+        if not e:
+            raise NotFound(f"entry {entry_id} not found")
+        artist, album, year = e.artist, e.album, e.year_hint
+        kept = e.verdict == EntryStatus.kept
+    raw: dict[str, dict[str, Any]] = {}
+    for a in _lidarr_call(lid.library_artists):
+        if same_artist(a.get("artistName") or "", artist):
+            for al in _lidarr_call(lid.library_albums, a["id"]):
+                raw[al.get("foreignAlbumId")] = {**al, "artist": a}
+    ranked = _lidarr_ranked_by(artist, album, year, raw)
+    if not ranked or ranked[0][0] < settings.auto_match_threshold:
+        return {"state": "absent", "kept": kept}
+    found = raw[ranked[0][1]["id"]]
+    stats = found.get("statistics") or {}
+    files, tracks = stats.get("trackFileCount") or 0, stats.get("trackCount") or 0
+    state = ("downloaded" if files and files >= tracks else "partial" if files
+             else "not_downloaded")
+    return {"state": state, "kept": kept, "title": found.get("title"), "files": files,
+            "tracks": tracks, "monitored": bool(found.get("monitored")),
+            "url": lid.album_url(found.get("foreignAlbumId"))}
 
 
 def send_to_lidarr(list_id: int | None = None, entry_ids: list[int] | None = None,
