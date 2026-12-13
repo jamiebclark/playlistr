@@ -21,7 +21,7 @@
     {% if e.manual_match %}<div class="small muted">manual</div>{% endif %}
     {% set l = e.lidarr %}
     {% if l and l.status in ("added", "in_lidarr") %}
-      <div class="small muted">{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}{% if l.message %}<br>{{ l.message }}{% endif %}</div>
+      <div class="small muted"{% if lidarr and lidarr.connected %} hx-get="/entries/{{ e.id }}/lidarr-library" hx-trigger="load" hx-target="this" hx-swap="outerHTML"{% endif %}>{% if l.url %}<a href="{{ l.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %}{% if l.message %}<br>{{ l.message }}{% endif %}</div>
     {% elif l %}
       <div class="small lidarr-{{ l.status }}">Lidarr: {% if l.status == "needs_review" %}pick album{% elif l.status == "not_found" %}not on MusicBrainz{% else %}failed{% endif %}</div>
     {% elif lidarr and lidarr.connected and e.status != "ignored" %}

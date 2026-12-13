@@ -163,6 +163,11 @@ after the page opens: **in Lidarr · downloaded**, **4 of 10 tracks**, **not dow
 that's already downloaded loses its **Send to Lidarr** button. The answers are kept for five
 minutes; if Lidarr can't be reached the row says **Lidarr: couldn't check**.
 
+Albums you've sent show how the download is going: **searching…** (for two minutes after
+sending), **downloading 45%**, **importing**, then **downloaded**, or **download failed** with
+Lidarr's reason. While an album is searching, downloading or importing, its line checks again
+every 15 seconds; the others don't poll at all.
+
 With Lidarr connected, a list page has a **Send kept to Lidarr** button, and each kept row
 has a **Send to Lidarr** button for just that album. For each kept album not sent yet,
 Lidarr looks it up on MusicBrainz:

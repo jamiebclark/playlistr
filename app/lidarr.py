@@ -21,6 +21,7 @@ AUTH_KEY = "lidarr"  # {url, api_key, root_folder, quality_profile_id, metadata_
 ACCOUNT_KEY = "lidarr_account"
 LIBRARY_TIMEOUT = 8  # seconds; reading the library shouldn't hold up a list page
 LIBRARY_CACHE_SECONDS = 300
+QUEUE_CACHE_SECONDS = 10  # the download queue changes quickly; rows poll it every 15 s
 
 
 class LidarrError(ProviderError):
@@ -79,6 +80,13 @@ class LidarrAPI:
     def artist_albums(self, artist_id: int) -> list[dict[str, Any]]:
         return self._req("GET", "/album", params={"artistId": artist_id},
                          timeout=LIBRARY_TIMEOUT) or []
+
+    def album(self, album_id: int) -> dict[str, Any]:
+        return self._req("GET", f"/album/{album_id}", timeout=LIBRARY_TIMEOUT)
+
+    def queue(self) -> list[dict[str, Any]]:
+        """Everything Lidarr is downloading or importing (unpaged)."""
+        return self._req("GET", "/queue/details", timeout=LIBRARY_TIMEOUT) or []
 
     def monitor(self, album_id: int) -> None:
         self._req("PUT", "/album/monitor", json={"albumIds": [album_id], "monitored": True})
@@ -242,10 +250,10 @@ class Lidarr:
     # Reading the library, read-only, to show what Lidarr already has. Answers (and failures,
     # so an unreachable Lidarr isn't waited on once per row) are kept for a few minutes.
 
-    def _cached(self, key: Any, fetch) -> Any:
+    def _cached(self, key: Any, fetch, seconds: float = LIBRARY_CACHE_SECONDS) -> Any:
         with self._cache_lock:
             hit = self._cache.get(key)
-            if not hit or time.monotonic() - hit[0] > LIBRARY_CACHE_SECONDS:
+            if not hit or time.monotonic() - hit[0] > seconds:
                 try:
                     value = fetch()
                 except LidarrError as exc:
@@ -260,6 +268,13 @@ class Lidarr:
 
     def library_albums(self, artist_id: int) -> list[dict[str, Any]]:
         return self._cached(("albums", artist_id), lambda: self.api().artist_albums(artist_id))
+
+    def album(self, album_id: int) -> dict[str, Any]:
+        """One album, fresh (for following a download)."""
+        return self.api().album(album_id)
+
+    def queue(self) -> list[dict[str, Any]]:
+        return self._cached("queue", lambda: self.api().queue(), QUEUE_CACHE_SECONDS)
 
     def forget_library(self) -> None:
         with self._cache_lock:

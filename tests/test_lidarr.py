@@ -28,6 +28,7 @@ class FakeLidarr:
         self.monitored = []
         self.commands = []
         self.requests = []  # paths, to check what's cached
+        self.queue = []  # download queue items
         self._ids = itertools.count(1)
         self._artist_ids = {}
 
@@ -71,13 +72,18 @@ class FakeLidarr:
             return httpx.Response(200, json=[
                 a for a in self.library.values()
                 if self.artist_id(a["artist"]["artistName"]) == int(q["artistId"])])
+        if path == "/queue/details":
+            return httpx.Response(200, json=self.queue)
+        if path.startswith("/album/") and path[7:].isdigit():
+            found = [a for a in self.library.values() if a["id"] == int(path[7:])]
+            return httpx.Response(200, json=found[0]) if found else httpx.Response(404)
         if path == "/album" and request.method == "GET":
             found = self.library.get(q["foreignAlbumId"])
             return httpx.Response(200, json=[found] if found else [])
         if path == "/album" and request.method == "POST":
             body = json.loads(request.content)
             self.posted.append(body)
-            added = {**body, "id": next(self._ids)}
+            added = {**body, "id": next(self._ids), "statistics": {"trackFileCount": 0, "trackCount": 10}}
             self.library[body["foreignAlbumId"]] = added
             return httpx.Response(201, json=added)
         if path == "/album/monitor":
@@ -219,8 +225,8 @@ def test_library_check_reads_what_lidarr_has(lid):
     assert lib[1]["url"] == f"http://lidarr:8686/album/{lid.catalog[0]['foreignAlbumId']}"
     assert (lib[2]["state"], lib[2]["files"], lib[2]["tracks"]) == ("partial", 4, 10)
     assert (lib[4]["state"], lib[4]["monitored"]) == ("not_downloaded", False)
-    assert lib[3] == {"state": "absent", "kept": False}  # artist not in Lidarr
-    assert lib[5] == {"state": "absent", "kept": True}
+    assert (lib[3]["state"], lib[3]["kept"]) == ("absent", False)  # artist not in Lidarr
+    assert (lib[5]["state"], lib[5]["kept"]) == ("absent", True)
     # Read-only, and the artist list was read once for all five.
     assert lid.posted == lid.monitored == lid.commands == []
     assert lid.requests.count("/artist") == 1
@@ -234,6 +240,48 @@ def test_library_check_reads_what_lidarr_has(lid):
     assert "4 of 10 tracks" in client.get(f"/entries/{ids[2]}/lidarr-library").text
     assert "not in Lidarr" in client.get(f"/entries/{ids[5]}/lidarr-library").text
     assert client.get(f"/entries/{ids[3]}/lidarr-library").text.strip() == ""
+
+
+def test_following_a_sent_album(lid, monkeypatch):
+    fid = lid.mb("Gojira", "Fortitude")
+    list_id, ids = kept_list(ROWS, keep={1})
+    service.send_to_lidarr(entry_ids=[ids[1]])
+    album = lid.library[fid]
+    client = TestClient(create_ui_app())
+
+    def line():
+        lidarr.get_lidarr().forget_library()
+        return client.get(f"/entries/{ids[1]}/lidarr-library?poll=1").text
+
+    # Just sent, nothing grabbed yet: searching, and the line asks again.
+    assert service.lidarr_library(ids[1])["state"] == "searching"
+    assert "searching" in line() and 'hx-trigger="load delay:15s"' in line()
+
+    lid.queue = [{"albumId": album["id"], "status": "downloading", "trackedDownloadStatus": "ok",
+                  "trackedDownloadState": "downloading", "size": 400, "sizeleft": 100}]
+    assert "downloading 75%" in line() and "delay:15s" in line()
+    lid.queue[0].update(status="completed", trackedDownloadState="importPending")
+    assert "importing" in line() and "delay:15s" in line()
+    lid.queue[0].update(trackedDownloadState="importBlocked", trackedDownloadStatus="warning",
+                        statusMessages=[{"title": "x", "messages": ["No files found are eligible for import"]}])
+    failed = line()
+    assert "download failed: No files found are eligible for import" in failed
+    assert "delay:15s" not in failed and "lidarr-error" in failed  # stops asking
+
+    lid.queue = []
+    album["statistics"] = {"trackFileCount": 10, "trackCount": 10}
+    done = line()
+    assert "in Lidarr</a> · downloaded" in done and "delay:15s" not in done
+    assert "lidarr-send" not in done  # a sent row has no Send button to hide
+
+    # Long after sending with nothing found: no more polling.
+    album["statistics"] = {"trackFileCount": 0, "trackCount": 10}
+    monkeypatch.setattr(service, "SEARCH_GRACE", service.timedelta(0))
+    stale = line()
+    assert "not downloaded" in stale and "delay:15s" not in stale
+
+    # The list page loads every sent row's line.
+    assert f'hx-get="/entries/{ids[1]}/lidarr-library"' in client.get(f"/lists/{list_id}").text
 
 
 def test_library_check_when_lidarr_is_down(lid, monkeypatch):

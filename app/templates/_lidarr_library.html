@@ -1,10 +1,22 @@
-{# A row's "in Lidarr" line: what Lidarr already has, read without changing anything. #}
-{% if error %}
-<div class="small muted" title="{{ error }}">Lidarr: couldn't check</div>
-{% elif lib and lib.state != "absent" %}
-<div class="small muted">{% if lib.url %}<a href="{{ lib.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %} ·
-  {% if lib.state == "downloaded" %}downloaded{% elif lib.state == "partial" %}{{ lib.files }} of {{ lib.tracks }} tracks{% else %}not downloaded{% endif %}{% if not lib.monitored and lib.state != "downloaded" %}, unmonitored{% endif %}</div>
-{% if lib.state == "downloaded" %}<span id="lidarr-send-{{ entry_id }}" hx-swap-oob="true"></span>{% endif %}
-{% elif lib and lib.kept %}
-<div class="small muted">not in Lidarr</div>
+{# A row's Lidarr line: what Lidarr has of the album, read without changing anything. While
+   the album is being searched for, downloaded or imported, the line asks again every 15 s. #}
+{% if lib and (lib.state != "absent" or lib.kept) %}
+<div class="small {{ 'lidarr-error' if lib.state == 'failed' else 'muted' }}"
+  {%- if lib.poll %} hx-get="/entries/{{ entry_id }}/lidarr-library?poll=1" hx-trigger="load delay:15s" hx-target="this" hx-swap="outerHTML"{% endif %}
+  {%- if lib.error %} title="{{ lib.error }}"{% endif %}>
+{%- if lib.state == "absent" %}not in Lidarr
+{%- elif lib.state == "unknown" and not lib.sent %}Lidarr: couldn't check
+{%- else %}{% if lib.url %}<a href="{{ lib.url }}" target="_blank" rel="noopener">in Lidarr</a>{% else %}in Lidarr{% endif %} ·
+  {%- if lib.state == "downloaded" %} downloaded
+  {%- elif lib.state == "partial" %} {{ lib.files }} of {{ lib.tracks }} tracks
+  {%- elif lib.state == "downloading" %} downloading{% if lib.percent is not none %} {{ lib.percent }}%{% endif %}
+  {%- elif lib.state == "importing" %} importing
+  {%- elif lib.state == "searching" %} searching…
+  {%- elif lib.state == "failed" %} download failed{% if lib.message %}: {{ lib.message }}{% endif %}
+  {%- elif lib.state == "not_downloaded" %} not downloaded
+  {%- else %} couldn't check{% endif %}
+  {%- if lib.state in ("partial", "not_downloaded") and not lib.monitored %}, unmonitored{% endif %}
+  {%- if lib.state == "downloading" and lib.message %}<br>{{ lib.message }}{% endif %}
+{%- endif %}</div>
+{% if lib.state == "downloaded" and not lib.sent %}<span id="lidarr-send-{{ entry_id }}" hx-swap-oob="true"></span>{% endif %}
 {% endif %}
