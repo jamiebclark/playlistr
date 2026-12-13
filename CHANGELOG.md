@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.0 (2026-12-13)
+
+### Features
+
+- **ui**: Follow Lidarr downloads on the list page
+  ([#7](https://github.com/jamiebclark/playlistr/pull/7),
+  [`1bef2ec`](https://github.com/jamiebclark/playlistr/commit/1bef2ec0f76e47c67e0471465cb6c8779f750ffc))
+
+
 ## v0.9.0 (2026-12-13)
 
 ### Features
