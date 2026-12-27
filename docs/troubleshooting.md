@@ -146,6 +146,10 @@ Playlistr's session too, so use a browser where you stay signed in.
 The login belongs to whichever account (or brand channel) was selected when you copied the
 headers. Switch to the right one in YouTube Music, copy the headers again and reconnect.
 
+Playlists already built stay with the old account (YouTube Music can't move them). The
+next **Build playlist** on each list notices the new account doesn't own its playlist and
+builds a new one with the same matches; delete the old ones from the other account.
+
 ### Rate limiting or "429" errors while matching
 
 Raise `YTM_REQUEST_DELAY` (seconds between requests, default `0.4`) and recreate the container.

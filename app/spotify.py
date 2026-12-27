@@ -301,6 +301,9 @@ class SpotifyProvider:
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]:
         return [{"track_id": u, "item_id": u} for u in self._uris(playlist_id)]
 
+    def owns_playlist(self, playlist_id: str) -> bool:
+        return True  # not checked yet: switching Spotify accounts keeps the old playlists
+
     def add_tracks(self, playlist_id: str, track_ids: list[str]) -> dict[str, str | None]:
         present = set(self._uris(playlist_id))
         new = [t for t in dict.fromkeys(track_ids) if t not in present]

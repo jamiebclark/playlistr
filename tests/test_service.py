@@ -79,6 +79,21 @@ def test_build_is_idempotent(fake):
     assert fake.playlists[lst["playlist_id"]] == before
 
 
+def test_build_after_switching_accounts_makes_a_new_playlist(fake):
+    ids, lst = build_three(fake)
+    old = lst["playlist_id"]
+    fake.account = "someone else"
+    again = service.build_playlist(lst["id"])
+    assert again["replaced_playlist_id"] == old
+    assert again["playlist_id"] != old and again["albums_added"] == 3
+    assert playlist_albums(fake, again["playlist_id"]) == [
+        ids["ulcerate"], ids["gojira"], ids["spirit"]
+    ]
+    assert len(fake.playlists[old]) == 9  # the old account's playlist is left alone
+    assert all(e["status"] == "matched" for e in service.get_list(lst["id"])["entries"])
+    assert "replaced_playlist_id" not in service.build_playlist(lst["id"])
+
+
 def test_duplicate_url_errors_with_existing_id(fake):
     _, lst = build_three(fake)
     with pytest.raises(ServiceError, match=f"list_id={lst['id']}"):
