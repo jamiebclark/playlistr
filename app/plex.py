@@ -292,6 +292,9 @@ class PlexProvider:
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]:
         return self.api().rows(playlist_id)
 
+    def owns_playlist(self, playlist_id: str) -> bool:
+        return True  # not checked yet: switching Plex servers keeps the old playlists
+
 
 _provider: Any = None
 _provider_lock = threading.Lock()

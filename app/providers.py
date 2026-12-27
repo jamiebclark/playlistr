@@ -45,6 +45,10 @@ class Provider(Protocol):
 
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]: ...
 
+    def owns_playlist(self, playlist_id: str) -> bool:
+        """Whether the connected account can still edit it. False after signing in to a
+        different account, so the list gets a new playlist instead."""
+
 
 def artist_names(album: dict[str, Any]) -> str:
     return ", ".join(a.get("name", "") for a in album.get("artists") or [])
@@ -110,6 +114,9 @@ class YTMProvider:
             {"track_id": r["videoId"], "item_id": r["setVideoId"]}
             for r in ytm.get_ytm().playlist_rows(playlist_id)
         ]
+
+    def owns_playlist(self, playlist_id: str) -> bool:
+        return ytm.get_ytm().owns_playlist(playlist_id)
 
 
 # ---------------------------------------------------------------- fake
@@ -205,6 +212,9 @@ class FakeProvider:
 
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]:
         return [dict(r) for r in self.playlists[playlist_id]]
+
+    def owns_playlist(self, playlist_id: str) -> bool:
+        return playlist_id in self.playlists
 
 
 # ---------------------------------------------------------------- registry

@@ -679,10 +679,22 @@ def _add_match_tracks(s: Session, prov: Provider, lst: BestOfList, e: Entry, m: 
     return len(track_ids), None
 
 
+def _forget_playlist(s: Session, pl: ListPlaylist, matches: dict[int, EntryMatch]) -> None:
+    """Drop the list's playlist on this provider, as if it was never built. Matches stay."""
+    for m in matches.values():
+        for t in s.exec(select(EntryTrack).where(EntryTrack.match_id == m.id)).all():
+            s.delete(t)
+        m.in_playlist = False
+        s.add(m)
+    s.delete(pl)
+    s.commit()
+
+
 def build_playlist(list_id: int, title: str | None = None,
                    provider: str | None = None) -> dict[str, Any]:
     """Add every matched/kept album not yet in the provider's playlist, in rank order.
-    The playlist is created along with the first album."""
+    The playlist is created along with the first album, or again if the connected account
+    doesn't own the old one (it was built while signed in to another account)."""
     prov = _provider(provider)
     with _playlist_lock, session_scope() as s:
         lst = s.get(BestOfList, list_id)
@@ -690,6 +702,10 @@ def build_playlist(list_id: int, title: str | None = None,
             raise NotFound(f"list {list_id} not found")
         entries = s.exec(select(Entry).where(Entry.list_id == list_id)).all()
         matches = _matches(s, [e.id for e in entries], prov.key)
+        replaced = None
+        if (pl := _playlist(s, list_id, prov.key)) and not prov.owns_playlist(pl.playlist_id):
+            replaced = pl.playlist_id
+            _forget_playlist(s, pl, matches)
         added, tracks, errors = [], 0, []
         for e in sorted(entries, key=_entry_order):
             m = matches.get(e.id)
@@ -711,6 +727,8 @@ def build_playlist(list_id: int, title: str | None = None,
     result = get_list(list_id, provider=prov.key)
     result.pop("entries")
     result.update({"albums_added": len(added), "tracks_added": tracks, "errors": errors})
+    if replaced:
+        result["replaced_playlist_id"] = replaced
     if not result["playlist_id"]:
         result["hint"] = "nothing to add yet: no entry has a confirmed match on " + prov.label
     return result

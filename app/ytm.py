@@ -29,6 +29,7 @@ class YTMClient(Protocol):
     def remove_tracks(self, playlist_id: str, tracks: list[dict[str, str]]) -> None: ...
     def move_tracks(self, playlist_id: str, set_video_ids: list[str], before: str) -> None: ...
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]: ...
+    def owns_playlist(self, playlist_id: str) -> bool: ...
 
 
 def album_video_ids(album: dict[str, Any]) -> list[str]:
@@ -151,6 +152,21 @@ class RealYTM:
             if t.get("videoId") and t.get("setVideoId")
         ]
 
+    def owns_playlist(self, playlist_id: str) -> bool:
+        """Whether this login's account owns the playlist (False after switching accounts)."""
+        self._throttle()
+        try:
+            return bool(self._yt.get_playlist(playlist_id, limit=1).get("owned"))
+        except Exception:  # noqa: BLE001  (another account's private playlist doesn't load)
+            pass
+        # Only "not ours" if it isn't in our library either; a network error raises from here.
+        self._throttle()
+        try:
+            library = self._yt.get_library_playlists(limit=None)
+        except Exception as exc:  # noqa: BLE001
+            raise YTMError(f"Couldn't check who owns playlist {playlist_id}: {exc}") from exc
+        return any(p.get("playlistId") == playlist_id for p in library)
+
 
 class FakeYTM:
     """Deterministic in-memory stand-in. Seed it with `catalog` entries."""
@@ -158,6 +174,8 @@ class FakeYTM:
     def __init__(self, catalog: list[dict[str, Any]] | None = None) -> None:
         self.catalog: list[dict[str, Any]] = catalog or []
         self.playlists: dict[str, list[dict[str, str]]] = {}
+        self.account = "demo"  # change it to act as a different signed-in account
+        self.owners: dict[str, str] = {}
         self._ids = itertools.count(1)
 
     @classmethod
@@ -215,6 +233,7 @@ class FakeYTM:
     def create_playlist(self, title: str, description: str, privacy: str) -> str:
         pid = f"PLfake{next(self._ids)}"
         self.playlists[pid] = []
+        self.owners[pid] = self.account
         return pid
 
     def add_tracks(self, playlist_id: str, video_ids: list[str]) -> dict[str, str | None]:
@@ -246,6 +265,9 @@ class FakeYTM:
 
     def playlist_rows(self, playlist_id: str) -> list[dict[str, str]]:
         return [dict(r) for r in self.playlists[playlist_id]]
+
+    def owns_playlist(self, playlist_id: str) -> bool:
+        return self.owners.get(playlist_id) == self.account
 
 
 _client: YTMClient | None = None
