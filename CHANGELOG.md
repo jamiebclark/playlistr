@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-12-27)
+
+### Bug Fixes
+
+- **ytm**: Build a new playlist when the signed-in account doesn't own the old one
+  ([#8](https://github.com/jamiebclark/playlistr/pull/8),
+  [`cb44312`](https://github.com/jamiebclark/playlistr/commit/cb443120d6ef65940f9e917290a181e22dbb769a))
+
+
 ## v0.10.0 (2026-12-13)
 
 ### Features
